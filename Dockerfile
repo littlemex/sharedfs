@@ -1,5 +1,7 @@
 # Build the manager binary
-FROM public.ecr.aws/docker/library/golang:1.26@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f AS builder
+# GO_IMAGE: the same image (same digest) from another registry, where this one refuses (see the Makefile's test-e2e).
+ARG GO_IMAGE=public.ecr.aws/docker/library/golang:1.26@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f
+FROM ${GO_IMAGE} AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
