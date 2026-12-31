@@ -36,7 +36,9 @@ import (
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
 	"github.com/littlemex/sharedfs/internal/backend"
+	"github.com/littlemex/sharedfs/internal/volume"
 )
 
 // installGuard applies config/policy as deployed: with the sharedfs- name prefix, and one file
@@ -86,9 +88,10 @@ var _ = Describe("The guard on the controller's volumes", func() {
 		asController, err := client.New(as, client.Options{})
 		Expect(err).NotTo(HaveOccurred())
 
-		volume := func(change func(*corev1.PersistentVolume)) error {
+		newVolume := func(change func(*corev1.PersistentVolume)) *corev1.PersistentVolume {
 			pv := &corev1.PersistentVolume{
-				ObjectMeta: metav1.ObjectMeta{Name: uniq("sfs-guard")},
+				ObjectMeta: metav1.ObjectMeta{Name: uniq("sfs-guard"),
+					Annotations: map[string]string{volume.AnnotationProvisionedBy: sharedfsv1alpha1.ProvisionerName}},
 				Spec: corev1.PersistentVolumeSpec{
 					Capacity:    corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
 					AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
@@ -99,16 +102,23 @@ var _ = Describe("The guard on the controller's volumes", func() {
 				},
 			}
 			change(pv)
-			return asController.Create(ctx, pv, client.DryRunAll)
+			return pv
+		}
+		dryRun := func(change func(*corev1.PersistentVolume)) error {
+			return asController.Create(ctx, newVolume(change), client.DryRunAll)
 		}
 		// A policy takes a moment to act: wait for a refusal before believing an acceptance.
 		Eventually(func() error {
-			return volume(func(pv *corev1.PersistentVolume) {
+			return dryRun(func(pv *corev1.PersistentVolume) {
 				pv.Spec.CSI.VolumeHandle = "s3files:fs-00000000000000cc::fsap-00000000000000bb"
 			})
 		}, timeout, interval).Should(MatchError(ContainSubstring("accessPointFileSystems")))
-		Expect(volume(func(*corev1.PersistentVolume) {})).To(Succeed())
-		Expect(volume(func(pv *corev1.PersistentVolume) { pv.Spec.MountOptions = []string{"ro"} })).To(Succeed())
+		// And the other policy, which most of the refusals below come from.
+		Eventually(func() error {
+			return dryRun(func(pv *corev1.PersistentVolume) { pv.Spec.ClaimRef = nil })
+		}, timeout, interval).Should(MatchError(ContainSubstring("its own CSI volumes")))
+		Expect(dryRun(func(*corev1.PersistentVolume) {})).To(Succeed())
+		Expect(dryRun(func(pv *corev1.PersistentVolume) { pv.Spec.MountOptions = []string{"ro"} })).To(Succeed())
 
 		for name, change := range map[string]func(*corev1.PersistentVolume){
 			"the whole file system": func(pv *corev1.PersistentVolume) { pv.Spec.CSI.VolumeHandle = "s3files:" + listed },
@@ -125,8 +135,24 @@ var _ = Describe("The guard on the controller's volumes", func() {
 				pv.Spec.MountOptions = []string{"accesspoint=fsap-00000000000000dd"}
 			},
 			"no claim": func(pv *corev1.PersistentVolume) { pv.Spec.ClaimRef = nil },
+			"another provisioner": func(pv *corev1.PersistentVolume) {
+				pv.Annotations[volume.AnnotationProvisionedBy] = backend.DriverEFS
+			},
 		} {
-			Expect(volume(change)).NotTo(Succeed(), name)
+			Expect(dryRun(change)).To(MatchError(ContainSubstring("its own CSI volumes")), name)
 		}
+
+		// Taking the file system off the list must not stop what revocation does: patching the volume.
+		pv := newVolume(func(*corev1.PersistentVolume) {})
+		Expect(asController.Create(ctx, pv)).To(Succeed())
+		var guard corev1.ConfigMap
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: controllerNamespace, Name: "sharedfs-guard"}, &guard)).To(Succeed())
+		guard.Data["accessPointFileSystems"] = ""
+		Expect(k8sClient.Update(ctx, &guard)).To(Succeed())
+		Eventually(func() error { return dryRun(func(*corev1.PersistentVolume) {}) }, timeout, interval).ShouldNot(Succeed())
+		patch := client.MergeFrom(pv.DeepCopy())
+		pv.Annotations[sharedfsv1alpha1.AnnotationWithdrawAfter] = "2030-01-01T00:00:00Z"
+		Expect(asController.Patch(ctx, pv, patch)).To(Succeed())
+		Expect(asController.Delete(ctx, pv)).To(Succeed())
 	})
 })

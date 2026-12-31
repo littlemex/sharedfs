@@ -161,6 +161,9 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 		return reason, msg, err
 	}
 	var warnings []string
+	if w := missingAccessPoint(share, src); w != "" {
+		warnings = append(warnings, w)
+	}
 	if overlap, warn, err := r.checkOverlap(ctx, share, src); err != nil {
 		return "", "", err
 	} else if overlap != "" {
@@ -235,6 +238,16 @@ func (r *ShareReconciler) quotaWarning(ctx context.Context, share *sharedfsv1alp
 		strings.Join(shown, ", ")), nil
 }
 
+// missingAccessPoint names a granted access that the source cannot be mounted with.
+func missingAccessPoint(share *sharedfsv1alpha1.FilesystemShare, src *volume.Source) string {
+	for _, g := range share.Spec.Grants {
+		if !src.Backend.Has(src.VolumeAttributes, g.Access) {
+			return fmt.Sprintf("a grant allows %s, which has no access point: such claims stay Pending", g.Access)
+		}
+	}
+	return ""
+}
+
 // checkDriver refuses drivers whose CSIDriver object would undo the guarantees: a "File"
 // fsGroupPolicy lets kubelet chown the shared tree recursively for any pod's fsGroup, and the
 // Ephemeral lifecycle lets pods mount the file system inline without any PersistentVolume.
@@ -287,6 +300,14 @@ func (r *ShareReconciler) checkOverlap(ctx context.Context, share *sharedfsv1alp
 		if osrc == nil {
 			continue
 		}
+		// Before the file systems are compared: a share that names the wrong file system for an
+		// access point is found too.
+		if why := accessPointConflict(share, other); why != "" {
+			if createdAfter(share, other) {
+				return why, "", nil
+			}
+			continue // the other one, created later, gives way
+		}
 		ofs, obase := osrc.Identity()
 		if ofs != fs {
 			continue
@@ -294,11 +315,6 @@ func (r *ShareReconciler) checkOverlap(ctx context.Context, share *sharedfsv1alp
 		them, err := fullPath(obase, other.Spec.Path)
 		if err != nil {
 			continue
-		}
-		if ap := sharedAccessPoint(share, other); ap != "" && self.String() != them.String() {
-			// One access point has one root, so one of the two paths is wrong, and overlap is
-			// judged by them.
-			return fmt.Sprintf("access point %s is also named by share %s with path %s; an access point has one root", ap, other.Name, other.Spec.Path), "", nil
 		}
 		otherHolds, shareHolds := sharepath.MayContain(them, self), sharepath.MayContain(self, them)
 		var outer, inner *sharedfsv1alpha1.FilesystemShare
@@ -332,18 +348,36 @@ func (r *ShareReconciler) checkOverlap(ctx context.Context, share *sharedfsv1alp
 	return "", strings.Join(warnings, "; "), nil
 }
 
-// sharedAccessPoint is an access point both shares name, or "".
-func sharedAccessPoint(a, b *sharedfsv1alpha1.FilesystemShare) string {
-	if a.Spec.Source == nil || b.Spec.Source == nil || a.Spec.Source.S3Files == nil || b.Spec.Source.S3Files == nil {
+// accessPointConflict says why two shares may not name their access points as they do, or "".
+// An access point has one file system and one root, so shares naming it must say the same of
+// both (overlap is judged by what they say); and one that is one share's read-only access point
+// must not be another's read-write one.
+func accessPointConflict(share, other *sharedfsv1alpha1.FilesystemShare) string {
+	if share.Spec.Source == nil || other.Spec.Source == nil || share.Spec.Source.S3Files == nil || other.Spec.Source.S3Files == nil {
 		return ""
 	}
-	x, y := a.Spec.Source.S3Files.AccessPoints, b.Spec.Source.S3Files.AccessPoints
-	for _, id := range []string{x.ReadWrite, x.ReadOnly} {
-		if id != "" && (id == y.ReadWrite || id == y.ReadOnly) {
-			return id
+	x, y := share.Spec.Source.S3Files, other.Spec.Source.S3Files
+	for _, id := range []string{x.AccessPoints.ReadWrite, x.AccessPoints.ReadOnly} {
+		if id == "" || (id != y.AccessPoints.ReadWrite && id != y.AccessPoints.ReadOnly) {
+			continue
+		}
+		switch {
+		case x.FileSystemID != y.FileSystemID || share.Spec.Path != other.Spec.Path:
+			return fmt.Sprintf("access point %s is also named by share %s, with file system %s and path %s; an access point has one of each",
+				id, other.Name, y.FileSystemID, other.Spec.Path)
+		case (id == x.AccessPoints.ReadWrite) != (id == y.AccessPoints.ReadWrite):
+			return fmt.Sprintf("access point %s is read-only in one of this share and share %s, and read-write in the other", id, other.Name)
 		}
 	}
 	return ""
+}
+
+// createdAfter orders two shares: by creation, then by UID, so both reach the same verdict.
+func createdAfter(a, b *sharedfsv1alpha1.FilesystemShare) bool {
+	if !a.CreationTimestamp.Equal(&b.CreationTimestamp) {
+		return b.CreationTimestamp.Before(&a.CreationTimestamp)
+	}
+	return a.UID > b.UID
 }
 
 // sourceOf resolves another share's source, or nil if it has none that resolves.

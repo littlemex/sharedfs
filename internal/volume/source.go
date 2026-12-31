@@ -135,7 +135,8 @@ func (s *Source) Identity() (fs string, base string) {
 }
 
 // FromSpec is the source a share names itself (spec.source). There is no PersistentVolume to
-// copy from or to reserve: only sharedfs, and whoever may create PersistentVolumes, can mount it.
+// copy from or to reserve. Whoever may create PersistentVolumes can mount it, and so can a claim
+// that binds an unreserved static volume of the same file system, which nothing here looks for.
 func FromSpec(spec *sharedfsv1alpha1.ShareSource) (*Source, error) {
 	ap := spec.S3Files
 	if ap == nil {

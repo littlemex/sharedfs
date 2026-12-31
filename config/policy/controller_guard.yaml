@@ -51,7 +51,11 @@ spec:
          !has(object.spec.csi.volumeAttributes) && !has(object.spec.csi.nodePublishSecretRef) &&
          !has(object.spec.csi.nodeStageSecretRef) && !has(object.spec.csi.fsType) &&
          (!has(object.spec.mountOptions) || object.spec.mountOptions.all(o, o == 'ro')) &&
-         !object.metadata.name.startsWith('sfs-prep-') && !object.metadata.name.startsWith('sfs-quota-'))) &&
+         !object.metadata.name.startsWith('sfs-prep-') && !object.metadata.name.startsWith('sfs-quota-') &&
+         // These handles name real resources: without this annotation the EFS provisioner could take
+         // the volume for its own and delete the access point.
+         has(object.metadata.annotations) && 'pv.kubernetes.io/provisioned-by' in object.metadata.annotations &&
+         object.metadata.annotations['pv.kubernetes.io/provisioned-by'] == 'sharedfs.io')) &&
        has(object.spec.claimRef) && has(object.spec.claimRef.uid) &&
        ((!object.metadata.name.startsWith('sfs-prep-') && !object.metadata.name.startsWith('sfs-quota-')) ||
         (object.spec.claimRef.namespace in ['sharedfs-system', 'sharedfs-quota'] && object.spec.claimRef.name == object.metadata.name)))
@@ -82,7 +86,9 @@ spec:
     resourceRules:
     - apiGroups: [""]
       apiVersions: ["v1"]
-      operations: ["CREATE", "UPDATE"]
+      # CREATE only: a volume's source cannot change, and revoking a claim patches its volume even
+      # after the file system has been taken off the list.
+      operations: ["CREATE"]
       resources: ["persistentvolumes"]
   matchConditions:
   - name: by-controller
@@ -92,7 +98,7 @@ spec:
   validations:
   - expression: >-
       has(params.data.accessPointFileSystems) &&
-      object.spec.csi.volumeHandle.split(':')[1] in params.data.accessPointFileSystems.split(',')
+      object.spec.csi.volumeHandle.split(':')[1] in params.data.accessPointFileSystems.split(',').map(s, s.trim())
     message: "the file system is not listed in accessPointFileSystems of the sharedfs-guard ConfigMap"
 ---
 apiVersion: admissionregistration.k8s.io/v1

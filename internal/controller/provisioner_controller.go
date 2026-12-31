@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -32,6 +33,9 @@ import (
 // eventRefresh re-emits a Pending claim's reason before its Event expires (about an hour), so
 // `kubectl describe pvc` keeps saying why.
 const eventRefresh = 30 * time.Minute
+
+// policyRetry is how soon a volume an admission policy refused is tried again.
+const policyRetry = time.Minute
 
 // ProvisionerReconciler is the external provisioner of the shares' StorageClasses. For a
 // Pending claim it checks the grant and the directory record and creates the PersistentVolume;
@@ -155,6 +159,11 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 	if bad == nil && !src.Reserved {
 		bad = &volume.SourceError{Reason: sharedfsv1alpha1.ReasonSourceUnreserved, Message: "the source is no longer reserved"}
 	}
+	if bad != nil && bad.Reason == sharedfsv1alpha1.ReasonSourceNotFound {
+		// Gone for a moment, perhaps: retry with backoff rather than after eventRefresh, since a
+		// source that is back before the share is checked wakes nothing.
+		return ctrl.Result{}, apierrors.NewNotFound(corev1.Resource("persistentvolumes"), share.Spec.PersistentVolumeRef.Name)
+	}
 	tmpl, perr := sharepath.Parse(share.Spec.Path)
 	if bad != nil || perr != nil {
 		// The share was Ready a moment ago; its own reconcile turns it not Ready.
@@ -180,6 +189,15 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 	if err := r.Create(ctx, pv); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			return ctrl.Result{}, nil
+		}
+		if share.Spec.Source != nil && strings.Contains(err.Error(), "ValidatingAdmissionPolicy") {
+			// The guard refused (for example a file system that is not listed). The tenant is told
+			// no more than that, and the admin's fix is picked up soon.
+			logf.FromContext(ctx).Error(err, "a policy refused the volume", "share", share.Name)
+			res, perr := r.pending(pvc, sharedfsv1alpha1.EventShareNotReady, fmt.Sprintf(
+				"FilesystemShare %s: a cluster policy refused the volume; ask the administrator", share.Name))
+			res.RequeueAfter = policyRetry
+			return res, perr
 		}
 		if apierrors.IsInvalid(err) {
 			return r.pending(pvc, sharedfsv1alpha1.EventUnsupportedClaim, "the volume for this claim is invalid: "+err.Error())

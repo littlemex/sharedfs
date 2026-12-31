@@ -17,6 +17,8 @@ limitations under the License.
 package controller
 
 import (
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -137,9 +139,19 @@ var _ = Describe("FilesystemShare on S3 Files through access points", func() {
 		first := s3Share(fs, ap, "", "datasets", grant("a", sharedfsv1alpha1.AccessReadOnly))
 		create(first)
 		readyShare(first)
+		time.Sleep(1100 * time.Millisecond) // a later creation second
 		second := s3Share(fs, ap, "", "models", grant("a", sharedfsv1alpha1.AccessReadOnly))
 		create(second)
-		Eventually(readyOf(second), timeout, interval).Should(haveCondition(metav1.ConditionFalse, sharedfsv1alpha1.ReasonOverlappingShare))
+		refused := haveCondition(metav1.ConditionFalse, sharedfsv1alpha1.ReasonOverlappingShare)
+		Eventually(readyOf(second), timeout, interval).Should(refused)
+		// The same access point under another file system, and as the other kind of access.
+		third := s3Share(hexID("fs-"), ap, "", "datasets", grant("a", sharedfsv1alpha1.AccessReadOnly))
+		fourth := s3Share(fs, hexID("fsap-"), ap, "datasets", grant("a", sharedfsv1alpha1.AccessReadOnly))
+		create(third, fourth)
+		Eventually(readyOf(third), timeout, interval).Should(refused)
+		Eventually(readyOf(fourth), timeout, interval).Should(refused)
+		// The share that was there first is not stopped by the later ones.
+		Consistently(readyOf(first), 2*time.Second, interval).Should(haveCondition(metav1.ConditionTrue, sharedfsv1alpha1.ReasonResolved))
 	})
 
 	It("guards overlap by the declared paths", func() {
