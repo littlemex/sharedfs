@@ -21,7 +21,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
-	"github.com/littlemex/sharedfs/internal/driver"
 	"github.com/littlemex/sharedfs/internal/volume"
 )
 
@@ -95,8 +94,8 @@ func quotaOnFilesystem(ctx context.Context, c client.Reader, fs string) (bool, e
 		if src == nil && s.Status.Resolved != nil {
 			// Its source is gone or changed: judge by the copy it was last resolved to, so a
 			// missing volume never opens the gate.
-			if p, ok := driver.Lookup(s.Status.Resolved.Driver); ok {
-				src = &volume.Source{Profile: p, VolumeAttributes: s.Status.Resolved.VolumeAttributes}
+			if recorded, ok := volume.Recorded(s.Status.Resolved); ok {
+				src = recorded
 			}
 		}
 		if src == nil {

@@ -150,7 +150,7 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 	if err := r.Get(ctx, types.NamespacedName{Name: share.Spec.PersistentVolumeRef.Name}, &sourcePV); err != nil {
 		return ctrl.Result{}, err
 	}
-	src, err := volume.Resolve(&sourcePV)
+	src, err := volume.ResolveFor(share, &sourcePV)
 	if err == nil && !src.Reserved {
 		err = errors.New("the source is no longer reserved")
 	}

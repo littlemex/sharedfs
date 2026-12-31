@@ -9,13 +9,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
-	"github.com/littlemex/sharedfs/internal/driver"
+	"github.com/littlemex/sharedfs/internal/backend"
+	"github.com/littlemex/sharedfs/internal/sharepath"
 )
 
 // Source is the allow-listed copy of a source PersistentVolume that generated volumes are built
 // from.
 type Source struct {
-	Profile          driver.Profile
+	Backend          backend.Backend
 	VolumeHandle     string
 	VolumeAttributes map[string]string
 	// MountOptions are the source's options without rw or ro, so each generated volume decides
@@ -52,25 +53,25 @@ func Resolve(pv *corev1.PersistentVolume) (*Source, error) {
 	if csi == nil {
 		return nil, &SourceError{sharedfsv1alpha1.ReasonSourceNotCSI, fmt.Sprintf("%s is not a CSI volume", pv.Name)}
 	}
-	p, ok := driver.Lookup(csi.Driver)
+	b, ok := backend.Lookup(csi.Driver)
 	if !ok {
 		return nil, &SourceError{sharedfsv1alpha1.ReasonUnsupportedDriver,
-			fmt.Sprintf("driver %q is not supported; supported: %s", csi.Driver, strings.Join(driver.Names(), ", "))}
+			fmt.Sprintf("driver %q is not supported; supported: %s", csi.Driver, strings.Join(backend.Names(), ", "))}
 	}
 	if csi.VolumeHandle == "" {
 		return nil, &SourceError{sharedfsv1alpha1.ReasonInvalidSource, fmt.Sprintf("%s has no volumeHandle", pv.Name)}
 	}
-	attrs, missing := p.Attributes(csi.VolumeAttributes)
+	attrs, missing := b.Attributes(csi.VolumeAttributes)
 	if len(missing) > 0 {
 		return nil, &SourceError{sharedfsv1alpha1.ReasonInvalidSource,
-			fmt.Sprintf("%s lacks volumeAttributes %s that %s mounts from", pv.Name, strings.Join(missing, ", "), p.Name)}
+			fmt.Sprintf("%s lacks volumeAttributes %s that %s mounts from", pv.Name, strings.Join(missing, ", "), b.Driver())}
 	}
 	capacity, ok := pv.Spec.Capacity[corev1.ResourceStorage]
 	if !ok || capacity.IsZero() {
 		return nil, &SourceError{sharedfsv1alpha1.ReasonInvalidSource, fmt.Sprintf("%s has no storage capacity", pv.Name)}
 	}
 	s := &Source{
-		Profile:          p,
+		Backend:          b,
 		VolumeHandle:     csi.VolumeHandle,
 		VolumeAttributes: attrs,
 		MountOptions:     slices.DeleteFunc(slices.Clone(pv.Spec.MountOptions), isAccessOption),
@@ -83,10 +84,34 @@ func Resolve(pv *corev1.PersistentVolume) (*Source, error) {
 	return s, nil
 }
 
+// ResolveFor reads the source of a share that was found Ready, for something that is about to be
+// mounted from it. It refuses a source that is not the file system the share was checked with, or
+// that cannot mount the share's directory: the verdict may be older than the volume, and what such
+// a source would render is another directory than the share gives, up to the whole file system.
+func ResolveFor(share *sharedfsv1alpha1.FilesystemShare, pv *corev1.PersistentVolume) (*Source, error) {
+	src, err := Resolve(pv)
+	if err != nil {
+		return nil, err
+	}
+	if share.Spec.Path != sharepath.Root && !src.Backend.Capabilities().SubDirectories {
+		return nil, &SourceError{sharedfsv1alpha1.ReasonSubPathUnsupported,
+			fmt.Sprintf("driver %s cannot mount a directory below the root", src.Backend.Driver())}
+	}
+	if res := share.Status.Resolved; res != nil {
+		checked, _ := Recorded(res)
+		wasFS, wasBase := checked.Identity()
+		if fs, base := src.Identity(); fs != wasFS || base != wasBase {
+			return nil, &SourceError{sharedfsv1alpha1.ReasonSourceChanged,
+				fmt.Sprintf("%s is another file system than the share was checked with", pv.Name)}
+		}
+	}
+	return src, nil
+}
+
 // Status is the informational copy shown on the FilesystemShare.
 func (s *Source) Status() *sharedfsv1alpha1.ResolvedSource {
 	return &sharedfsv1alpha1.ResolvedSource{
-		Driver:           s.Profile.Name,
+		Driver:           s.Backend.Driver(),
 		VolumeHandle:     s.VolumeHandle,
 		VolumeAttributes: s.VolumeAttributes,
 		MountOptions:     s.MountOptions,
@@ -95,33 +120,20 @@ func (s *Source) Status() *sharedfsv1alpha1.ResolvedSource {
 }
 
 // Identity names the file system the source mounts, so shares on the same file system can be
-// compared whatever PersistentVolume they name: the driver, its attributes other than the
-// sub-path one, and the sub-path attribute's value, which may itself point below the root.
+// compared whatever PersistentVolume they name (see backend.Backend).
 func (s *Source) Identity() (fs string, base string) {
-	keys := make([]string, 0, len(s.VolumeAttributes))
-	for k := range s.VolumeAttributes {
-		if s.Profile.SubPath == nil || k != s.Profile.SubPath.Attribute {
-			keys = append(keys, k)
-		}
-	}
-	slices.Sort(keys)
-	var b strings.Builder
-	b.WriteString(s.Profile.Name)
-	for _, k := range keys {
-		// DNS names are case-insensitive and may end in a dot.
-		b.WriteString("|" + k + "=" + strings.TrimSuffix(strings.ToLower(s.VolumeAttributes[k]), "."))
-	}
-	return b.String(), s.subPathBase()
+	return s.Backend.Identity(s.VolumeAttributes)
 }
 
-func (s *Source) subPathBase() string {
-	if s.Profile.SubPath == nil {
-		return ""
+// Recorded rebuilds, from the copy a share shows in its status, what is needed to compare and
+// judge a source that is gone or has changed. It reports false for a driver that is not
+// supported; the source returned then matches no supported one.
+func Recorded(res *sharedfsv1alpha1.ResolvedSource) (*Source, bool) {
+	b, ok := backend.Lookup(res.Driver)
+	if !ok {
+		b = backend.Unknown()
 	}
-	if v, ok := s.VolumeAttributes[s.Profile.SubPath.Attribute]; ok && v != "" {
-		return v
-	}
-	return s.Profile.SubPath.Default
+	return &Source{Backend: b, VolumeAttributes: res.VolumeAttributes}, ok
 }
 
 func isAccessOption(o string) bool { return o == mountOptionReadOnly || o == mountOptionReadWrite }

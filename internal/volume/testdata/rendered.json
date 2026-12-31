@@ -1,0 +1,1401 @@
+{
+  "lustre / ReadOnly": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadOnly",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "abc"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "localflock",
+        "noatime",
+        "ro"
+      ],
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "lustre / ReadWrite": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadWrite",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "abc"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "flock",
+        "noatime"
+      ],
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "lustre / internal": [
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "namespace": "system",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "resources": {
+          "requests": {
+            "storage": "1Gi"
+          }
+        },
+        "volumeName": "sfs-prep-dir-uid",
+        "storageClassName": "",
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    },
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        },
+        "annotations": {
+          "pv.kubernetes.io/provisioned-by": "sharedfs.io"
+        }
+      },
+      "spec": {
+        "capacity": {
+          "storage": "1Gi"
+        },
+        "csi": {
+          "driver": "fsx.csi.aws.com",
+          "volumeHandle": "sharedfs:sfs-prep-dir-uid",
+          "volumeAttributes": {
+            "dnsname": "fs.example",
+            "mountname": "abc"
+          }
+        },
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "claimRef": {
+          "kind": "PersistentVolumeClaim",
+          "namespace": "system",
+          "name": "sfs-prep-dir-uid",
+          "apiVersion": "v1"
+        },
+        "persistentVolumeReclaimPolicy": "Retain",
+        "mountOptions": [
+          "flock",
+          "noatime"
+        ],
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    }
+  ],
+  "lustre datasets ReadOnly": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadOnly",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "abc/datasets"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "localflock",
+        "noatime",
+        "ro"
+      ],
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "lustre datasets ReadWrite": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadWrite",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "abc/datasets"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "flock",
+        "noatime"
+      ],
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "lustre datasets internal": [
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "namespace": "system",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "resources": {
+          "requests": {
+            "storage": "1Gi"
+          }
+        },
+        "volumeName": "sfs-prep-dir-uid",
+        "storageClassName": "",
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    },
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        },
+        "annotations": {
+          "pv.kubernetes.io/provisioned-by": "sharedfs.io"
+        }
+      },
+      "spec": {
+        "capacity": {
+          "storage": "1Gi"
+        },
+        "csi": {
+          "driver": "fsx.csi.aws.com",
+          "volumeHandle": "sharedfs:sfs-prep-dir-uid",
+          "volumeAttributes": {
+            "dnsname": "fs.example",
+            "mountname": "abc/datasets"
+          }
+        },
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "claimRef": {
+          "kind": "PersistentVolumeClaim",
+          "namespace": "system",
+          "name": "sfs-prep-dir-uid",
+          "apiVersion": "v1"
+        },
+        "persistentVolumeReclaimPolicy": "Retain",
+        "mountOptions": [
+          "flock",
+          "noatime"
+        ],
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    }
+  ],
+  "lustre identity": [
+    "fsx.csi.aws.com|dnsname=fs.example",
+    "abc"
+  ],
+  "lustre status": {
+    "driver": "fsx.csi.aws.com",
+    "volumeHandle": "fs-1",
+    "volumeAttributes": {
+      "dnsname": "fs.example",
+      "mountname": "abc"
+    },
+    "mountOptions": [
+      "flock",
+      "noatime"
+    ],
+    "capacity": "1200Gi"
+  },
+  "lustre teams/golden-ns ReadOnly": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadOnly",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "abc/teams/golden-ns"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "localflock",
+        "noatime",
+        "ro"
+      ],
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "lustre teams/golden-ns ReadWrite": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadWrite",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "abc/teams/golden-ns"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "flock",
+        "noatime"
+      ],
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "lustre teams/golden-ns internal": [
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "namespace": "system",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "resources": {
+          "requests": {
+            "storage": "1Gi"
+          }
+        },
+        "volumeName": "sfs-prep-dir-uid",
+        "storageClassName": "",
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    },
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        },
+        "annotations": {
+          "pv.kubernetes.io/provisioned-by": "sharedfs.io"
+        }
+      },
+      "spec": {
+        "capacity": {
+          "storage": "1Gi"
+        },
+        "csi": {
+          "driver": "fsx.csi.aws.com",
+          "volumeHandle": "sharedfs:sfs-prep-dir-uid",
+          "volumeAttributes": {
+            "dnsname": "fs.example",
+            "mountname": "abc/teams/golden-ns"
+          }
+        },
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "claimRef": {
+          "kind": "PersistentVolumeClaim",
+          "namespace": "system",
+          "name": "sfs-prep-dir-uid",
+          "apiVersion": "v1"
+        },
+        "persistentVolumeReclaimPolicy": "Retain",
+        "mountOptions": [
+          "flock",
+          "noatime"
+        ],
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    }
+  ],
+  "lustre-affinity / ReadOnly": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadOnly",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "abc/sub"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "localflock",
+        "ro"
+      ],
+      "volumeMode": "Filesystem",
+      "nodeAffinity": {
+        "required": {
+          "nodeSelectorTerms": [
+            {
+              "matchExpressions": [
+                {
+                  "key": "zone",
+                  "operator": "In",
+                  "values": [
+                    "a"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "status": {}
+  },
+  "lustre-affinity / ReadWrite": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadWrite",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "abc/sub"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "flock"
+      ],
+      "volumeMode": "Filesystem",
+      "nodeAffinity": {
+        "required": {
+          "nodeSelectorTerms": [
+            {
+              "matchExpressions": [
+                {
+                  "key": "zone",
+                  "operator": "In",
+                  "values": [
+                    "a"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "status": {}
+  },
+  "lustre-affinity / internal": [
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "namespace": "system",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "resources": {
+          "requests": {
+            "storage": "1Gi"
+          }
+        },
+        "volumeName": "sfs-prep-dir-uid",
+        "storageClassName": "",
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    },
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        },
+        "annotations": {
+          "pv.kubernetes.io/provisioned-by": "sharedfs.io"
+        }
+      },
+      "spec": {
+        "capacity": {
+          "storage": "1Gi"
+        },
+        "csi": {
+          "driver": "fsx.csi.aws.com",
+          "volumeHandle": "sharedfs:sfs-prep-dir-uid",
+          "volumeAttributes": {
+            "dnsname": "fs.example",
+            "mountname": "abc/sub"
+          }
+        },
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "claimRef": {
+          "kind": "PersistentVolumeClaim",
+          "namespace": "system",
+          "name": "sfs-prep-dir-uid",
+          "apiVersion": "v1"
+        },
+        "persistentVolumeReclaimPolicy": "Retain",
+        "mountOptions": [
+          "flock"
+        ],
+        "volumeMode": "Filesystem",
+        "nodeAffinity": {
+          "required": {
+            "nodeSelectorTerms": [
+              {
+                "matchExpressions": [
+                  {
+                    "key": "zone",
+                    "operator": "In",
+                    "values": [
+                      "a"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "status": {}
+    }
+  ],
+  "lustre-affinity a ReadOnly": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadOnly",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "abc/sub/a"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "localflock",
+        "ro"
+      ],
+      "volumeMode": "Filesystem",
+      "nodeAffinity": {
+        "required": {
+          "nodeSelectorTerms": [
+            {
+              "matchExpressions": [
+                {
+                  "key": "zone",
+                  "operator": "In",
+                  "values": [
+                    "a"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "status": {}
+  },
+  "lustre-affinity a ReadWrite": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadWrite",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "abc/sub/a"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "flock"
+      ],
+      "volumeMode": "Filesystem",
+      "nodeAffinity": {
+        "required": {
+          "nodeSelectorTerms": [
+            {
+              "matchExpressions": [
+                {
+                  "key": "zone",
+                  "operator": "In",
+                  "values": [
+                    "a"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "status": {}
+  },
+  "lustre-affinity a internal": [
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "namespace": "system",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "resources": {
+          "requests": {
+            "storage": "1Gi"
+          }
+        },
+        "volumeName": "sfs-prep-dir-uid",
+        "storageClassName": "",
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    },
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        },
+        "annotations": {
+          "pv.kubernetes.io/provisioned-by": "sharedfs.io"
+        }
+      },
+      "spec": {
+        "capacity": {
+          "storage": "1Gi"
+        },
+        "csi": {
+          "driver": "fsx.csi.aws.com",
+          "volumeHandle": "sharedfs:sfs-prep-dir-uid",
+          "volumeAttributes": {
+            "dnsname": "fs.example",
+            "mountname": "abc/sub/a"
+          }
+        },
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "claimRef": {
+          "kind": "PersistentVolumeClaim",
+          "namespace": "system",
+          "name": "sfs-prep-dir-uid",
+          "apiVersion": "v1"
+        },
+        "persistentVolumeReclaimPolicy": "Retain",
+        "mountOptions": [
+          "flock"
+        ],
+        "volumeMode": "Filesystem",
+        "nodeAffinity": {
+          "required": {
+            "nodeSelectorTerms": [
+              {
+                "matchExpressions": [
+                  {
+                    "key": "zone",
+                    "operator": "In",
+                    "values": [
+                      "a"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "status": {}
+    }
+  ],
+  "lustre-affinity identity": [
+    "fsx.csi.aws.com|dnsname=fs.example",
+    "abc/sub"
+  ],
+  "lustre-affinity status": {
+    "driver": "fsx.csi.aws.com",
+    "volumeHandle": "fs-1",
+    "volumeAttributes": {
+      "dnsname": "fs.example",
+      "mountname": "abc/sub"
+    },
+    "mountOptions": [
+      "flock"
+    ],
+    "capacity": "1200Gi"
+  },
+  "lustre-default-mountname / ReadOnly": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadOnly",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "ro"
+      ],
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "lustre-default-mountname / ReadWrite": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadWrite",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "lustre-default-mountname / internal": [
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "namespace": "system",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "resources": {
+          "requests": {
+            "storage": "1Gi"
+          }
+        },
+        "volumeName": "sfs-prep-dir-uid",
+        "storageClassName": "",
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    },
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        },
+        "annotations": {
+          "pv.kubernetes.io/provisioned-by": "sharedfs.io"
+        }
+      },
+      "spec": {
+        "capacity": {
+          "storage": "1Gi"
+        },
+        "csi": {
+          "driver": "fsx.csi.aws.com",
+          "volumeHandle": "sharedfs:sfs-prep-dir-uid",
+          "volumeAttributes": {
+            "dnsname": "fs.example"
+          }
+        },
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "claimRef": {
+          "kind": "PersistentVolumeClaim",
+          "namespace": "system",
+          "name": "sfs-prep-dir-uid",
+          "apiVersion": "v1"
+        },
+        "persistentVolumeReclaimPolicy": "Retain",
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    }
+  ],
+  "lustre-default-mountname datasets ReadOnly": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadOnly",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "fsx/datasets"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "ro"
+      ],
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "lustre-default-mountname datasets ReadWrite": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadWrite",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "dnsname": "fs.example",
+          "mountname": "fsx/datasets"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "lustre-default-mountname datasets internal": [
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "namespace": "system",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "resources": {
+          "requests": {
+            "storage": "1Gi"
+          }
+        },
+        "volumeName": "sfs-prep-dir-uid",
+        "storageClassName": "",
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    },
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        },
+        "annotations": {
+          "pv.kubernetes.io/provisioned-by": "sharedfs.io"
+        }
+      },
+      "spec": {
+        "capacity": {
+          "storage": "1Gi"
+        },
+        "csi": {
+          "driver": "fsx.csi.aws.com",
+          "volumeHandle": "sharedfs:sfs-prep-dir-uid",
+          "volumeAttributes": {
+            "dnsname": "fs.example",
+            "mountname": "fsx/datasets"
+          }
+        },
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "claimRef": {
+          "kind": "PersistentVolumeClaim",
+          "namespace": "system",
+          "name": "sfs-prep-dir-uid",
+          "apiVersion": "v1"
+        },
+        "persistentVolumeReclaimPolicy": "Retain",
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    }
+  ],
+  "lustre-default-mountname identity": [
+    "fsx.csi.aws.com|dnsname=fs.example",
+    "fsx"
+  ],
+  "lustre-default-mountname status": {
+    "driver": "fsx.csi.aws.com",
+    "volumeHandle": "fs-1",
+    "volumeAttributes": {
+      "dnsname": "fs.example"
+    },
+    "capacity": "1200Gi"
+  },
+  "openzfs / ReadOnly": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadOnly",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.openzfs.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "DNSName": "Zfs.Example.",
+          "ResourceType": "filesystem",
+          "VolumePath": "fsx"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "nfsvers=4.1",
+        "ro"
+      ],
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "openzfs / ReadWrite": {
+    "metadata": {
+      "name": "sfs-golden-claim",
+      "labels": {
+        "sharedfs.io/pvc-uid": "golden-claim",
+        "sharedfs.io/share-uid": "share-uid"
+      },
+      "annotations": {
+        "pv.kubernetes.io/provisioned-by": "sharedfs.io",
+        "sharedfs.io/access": "ReadWrite",
+        "sharedfs.io/share-name": "s"
+      }
+    },
+    "spec": {
+      "capacity": {
+        "storage": "5Gi"
+      },
+      "csi": {
+        "driver": "fsx.openzfs.csi.aws.com",
+        "volumeHandle": "sharedfs:golden-claim",
+        "volumeAttributes": {
+          "DNSName": "Zfs.Example.",
+          "ResourceType": "filesystem",
+          "VolumePath": "fsx"
+        }
+      },
+      "accessModes": [
+        "ReadWriteMany",
+        "ReadOnlyMany"
+      ],
+      "claimRef": {
+        "kind": "PersistentVolumeClaim",
+        "namespace": "golden-ns",
+        "name": "c",
+        "uid": "golden-claim",
+        "apiVersion": "v1"
+      },
+      "persistentVolumeReclaimPolicy": "Delete",
+      "storageClassName": "s-rw",
+      "mountOptions": [
+        "nfsvers=4.1"
+      ],
+      "volumeMode": "Filesystem"
+    },
+    "status": {}
+  },
+  "openzfs / internal": [
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "namespace": "system",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        }
+      },
+      "spec": {
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "resources": {
+          "requests": {
+            "storage": "1Gi"
+          }
+        },
+        "volumeName": "sfs-prep-dir-uid",
+        "storageClassName": "",
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    },
+    {
+      "metadata": {
+        "name": "sfs-prep-dir-uid",
+        "labels": {
+          "sharedfs.io/internal": "dir-uid"
+        },
+        "annotations": {
+          "pv.kubernetes.io/provisioned-by": "sharedfs.io"
+        }
+      },
+      "spec": {
+        "capacity": {
+          "storage": "1Gi"
+        },
+        "csi": {
+          "driver": "fsx.openzfs.csi.aws.com",
+          "volumeHandle": "sharedfs:sfs-prep-dir-uid",
+          "volumeAttributes": {
+            "DNSName": "Zfs.Example.",
+            "ResourceType": "filesystem",
+            "VolumePath": "fsx"
+          }
+        },
+        "accessModes": [
+          "ReadWriteMany"
+        ],
+        "claimRef": {
+          "kind": "PersistentVolumeClaim",
+          "namespace": "system",
+          "name": "sfs-prep-dir-uid",
+          "apiVersion": "v1"
+        },
+        "persistentVolumeReclaimPolicy": "Retain",
+        "mountOptions": [
+          "nfsvers=4.1"
+        ],
+        "volumeMode": "Filesystem"
+      },
+      "status": {}
+    }
+  ],
+  "openzfs identity": [
+    "fsx.openzfs.csi.aws.com|DNSName=zfs.example|ResourceType=filesystem|VolumePath=fsx",
+    ""
+  ],
+  "openzfs status": {
+    "driver": "fsx.openzfs.csi.aws.com",
+    "volumeHandle": "fs-2",
+    "volumeAttributes": {
+      "DNSName": "Zfs.Example.",
+      "ResourceType": "filesystem",
+      "VolumePath": "fsx"
+    },
+    "mountOptions": [
+      "nfsvers=4.1"
+    ],
+    "capacity": "1200Gi"
+  }
+}
