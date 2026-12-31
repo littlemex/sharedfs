@@ -301,8 +301,14 @@ var _ = Describe("The access-point controller", func() {
 		neverProvisioned(second)
 		// Removed in AWS by hand: nothing is left to wait for.
 		Expect(aws.Delete(ctx, id)).To(Succeed())
+		gone := ap.UID
 		serve(ap.Name)
-		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(&ap), &ap))).To(BeTrue())
+		// The claim that waits may already have asked again, under the same name.
+		var now sharedfsv1alpha1.FilesystemShareAccessPoint
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(&ap), &now); !apierrors.IsNotFound(err) {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(now.UID).NotTo(Equal(gone))
+		}
 	})
 
 	It("does not take as its own an access point of the right name that is not what it would make", func() {

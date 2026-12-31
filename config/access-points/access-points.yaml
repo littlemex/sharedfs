@@ -6,7 +6,9 @@
 #   s3files:DeleteAccessPoint, s3files:TagResource
 # Narrow them to what it makes, all of which it tags sharedfs.io/share-uid: DeleteAccessPoint only where
 # aws:ResourceTag/sharedfs.io/share-uid is there, CreateAccessPoint and TagResource only with
-# aws:RequestTag/sharedfs.io/share-uid, so that it cannot delete an access point the admin made. S3 Files honours
+# aws:RequestTag/sharedfs.io/share-uid, and TagResource only as part of a creation
+# (StringEquals s3files:CreateAction = CreateAccessPoint). Without that last condition it can tag an access point the
+# admin made and then delete it. S3 Files honours
 # both (docs/release-gates.md has the statements tried).
 # Then run the core with --require-verified-access-points.
 # A namespace of its own: neither the core controller nor its pods can act on what runs here.

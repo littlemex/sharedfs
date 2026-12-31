@@ -1,7 +1,7 @@
 # What the access-point controller assumes of S3 Files
 
 The controller's tests run against a fake. These are the behaviours that the fake and the recommended rights rest on.
-Check them on real AWS before a release; the last column is what was seen on 2026-12-31 (us-west-2).
+Rows 4 and 5 were also seen with the condition of row 8. Check them on real AWS before a release; the last column is what was seen on 2026-12-31 (us-west-2).
 
 | # | Ask | The controller needs | Seen |
 |---|---|---|---|
@@ -12,13 +12,17 @@ Check them on real AWS before a release; the last column is what was seen on 202
 | 5 | With them: create with the share tag | allowed | yes |
 | 6 | With them: delete an access point that has no share tag | refused | `AccessDeniedException` on `s3files:DeleteAccessPoint` |
 | 7 | With them: delete one that has it | allowed | yes |
+| 8 | With them: tag an access point that has no share tag, then delete it | refused at the first call | `AccessDeniedException` on `s3files:TagResource`; without the `s3files:CreateAction` condition both calls succeed |
 
-The rights tried for 4 to 7 (narrow `Resource` to your file systems and their access points):
+The rights tried for 4 to 8 (narrow `Resource` to your file systems and their access points):
 
 ```json
 {"Effect": "Allow", "Action": ["s3files:GetAccessPoint", "s3files:ListAccessPoints"], "Resource": "*"},
-{"Effect": "Allow", "Action": ["s3files:CreateAccessPoint", "s3files:TagResource"], "Resource": "*",
+{"Effect": "Allow", "Action": ["s3files:CreateAccessPoint"], "Resource": "*",
  "Condition": {"Null": {"aws:RequestTag/sharedfs.io/share-uid": "false"}}},
+{"Effect": "Allow", "Action": ["s3files:TagResource"], "Resource": "*",
+ "Condition": {"Null": {"aws:RequestTag/sharedfs.io/share-uid": "false"},
+               "StringEquals": {"s3files:CreateAction": "CreateAccessPoint"}}},
 {"Effect": "Allow", "Action": ["s3files:DeleteAccessPoint"], "Resource": "*",
  "Condition": {"Null": {"aws:ResourceTag/sharedfs.io/share-uid": "false"}}}
 ```
