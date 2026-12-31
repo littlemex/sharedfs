@@ -110,8 +110,15 @@ var _ = Describe("FilesystemShare on S3 Files through access points", func() {
 			},
 			"both sources": func(s *sharedfsv1alpha1.FilesystemShare) { s.Spec.PersistentVolumeRef.Name = "pv" },
 			"no source":    func(s *sharedfsv1alpha1.FilesystemShare) { s.Spec.Source = nil },
-			"no access point": func(s *sharedfsv1alpha1.FilesystemShare) {
+			"made access points, owned by root": func(s *sharedfsv1alpha1.FilesystemShare) {
 				s.Spec.Source.S3Files.AccessPoints = sharedfsv1alpha1.AccessPoints{}
+				s.Spec.Path, s.Spec.Provision = "teams/a", &sharedfsv1alpha1.Provision{GID: 1, Mode: "2770"}
+			},
+			"made access points, with a quota": func(s *sharedfsv1alpha1.FilesystemShare) {
+				inodes := int64(10)
+				s.Spec.Source.S3Files.AccessPoints = sharedfsv1alpha1.AccessPoints{}
+				s.Spec.Path, s.Spec.Provision = "teams/a", &sharedfsv1alpha1.Provision{UID: 1, GID: 1, Mode: "2770",
+					Quota: &sharedfsv1alpha1.Quota{Inodes: &inodes}}
 			},
 			"same access point": func(s *sharedfsv1alpha1.FilesystemShare) { s.Spec.Source.S3Files.AccessPoints.ReadOnly = ap },
 			"a handle smuggled in the id": func(s *sharedfsv1alpha1.FilesystemShare) {

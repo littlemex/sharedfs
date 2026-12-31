@@ -65,6 +65,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == quotaCommand {
 		os.Exit(setQuota(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == accessPointCommand {
+		os.Exit(accessPointController(os.Args[2:]))
+	}
 	var metricsAddr string
 	var metricsCertPath, metricsCertName, metricsCertKey string
 	var enableLeaderElection bool

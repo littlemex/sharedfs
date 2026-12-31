@@ -111,7 +111,19 @@ spec:
   grants: [...]
 ```
 
-The volumes are mounted by the EFS CSI driver (`efs.csi.aws.com`, v3.0.0 or later). A volume mounts whatever its access point is rooted at. The path is fixed (no `{namespace}`) and nothing is provisioned: no preparer, no quota. A claim whose access has no access point stays Pending; a read-only claim is never given the read-write one. sharedfs has no AWS credentials and does not look at the access points: `path` is your statement of their root, used to detect overlapping shares, and the share shows `AccessPointVerified: False`. With the guard policy (`config/policy`), list the file system in `accessPointFileSystems` of the `sharedfs-guard` ConfigMap.
+The volumes are mounted by the EFS CSI driver (`efs.csi.aws.com`, v3.0.0 or later). A volume mounts whatever its access point is rooted at. With `accessPoints`, the path is fixed (no `{namespace}`) and nothing is provisioned: no preparer, no quota. A claim whose access has no access point stays Pending; a read-only claim is never given the read-write one. The core has no AWS credentials: `path` is your statement of their root, used to detect overlapping shares, and the share shows `AccessPointVerified: False` until the access-point controller (below) has looked at them; if it finds one is not as the share says, the share is not Ready (`AccessPointMismatch`). With the guard policy (`config/policy`), list the file system in `accessPointFileSystems` of the `sharedfs-guard` ConfigMap.
+
+### The access-point controller (optional)
+
+Leave `accessPoints` out and install `config/access-points`; it makes one access point for each path and access, so `{namespace}` paths work:
+
+```yaml
+  source: {s3Files: {fileSystemId: fs-0123456789abcdef0}}
+  path: "scratch/{namespace}"
+  provision: {uid: 1000, gid: 1000, mode: "2770"}   # uid above 0; no quota
+```
+
+It is a deployment of its own and the only part with AWS credentials; it cannot change PersistentVolumes. It acts only on the file systems in `--file-systems`, and takes everything about an access point (file system, root, user, creation mode) from the FilesystemShare: the core's request only names the path and access. With `provision`, the access point acts as `uid:gid` and creates a missing root with `mode`; without it, a missing root fails the mount. Each access point is a `FilesystemShareAccessPoint` object; the access point is deleted after its share, once no PersistentVolume names it. Deleting an access point deletes no data. Access points of namespaces that are gone stay until the share goes, and count against the file system's limit.
 
 What you have to arrange, because sharedfs cannot:
 

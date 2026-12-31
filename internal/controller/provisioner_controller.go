@@ -25,6 +25,7 @@ import (
 	"golang.org/x/time/rate"
 
 	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
+	"github.com/littlemex/sharedfs/internal/backend"
 	"github.com/littlemex/sharedfs/internal/metrics"
 	"github.com/littlemex/sharedfs/internal/sharepath"
 	"github.com/littlemex/sharedfs/internal/volume"
@@ -181,6 +182,28 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 	if res, blocked, err := r.directory(ctx, pvc, share, &ns, tmpl, expanded); err != nil || blocked {
 		return res, err
 	}
+	if src.Backend.Capabilities().AccessPoints {
+		nsName := ""
+		if tmpl.PerNamespace() {
+			nsName = ns.Name
+		}
+		ap, err := accessPointRequest(ctx, r.Client, share, nsName, expanded, access)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		cond := meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady)
+		if cond == nil || cond.Status != metav1.ConditionTrue || ap.Status.AccessPointID == "" ||
+			ap.Status.FileSystemID != share.Spec.Source.S3Files.FileSystemID {
+			reason := sharedfsv1alpha1.ReasonAccessPointPending
+			if cond != nil {
+				reason = cond.Reason
+			}
+			// Only the reason: the message is the admin's.
+			return r.pending(pvc, sharedfsv1alpha1.EventDirectoryNotReady, fmt.Sprintf(
+				"the access point of %s (%s) is not ready: %s", expanded, ap.Name, reason))
+		}
+		src.VolumeAttributes = backend.WithAccessPoint(src.VolumeAttributes, access, ap.Status.AccessPointID)
+	}
 
 	pv := volume.PV(volume.Claim{
 		PVC: pvc, Share: share, Source: src, Access: access,
@@ -219,7 +242,10 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 func (r *ProvisionerReconciler) directory(ctx context.Context, pvc *corev1.PersistentVolumeClaim, share *sharedfsv1alpha1.FilesystemShare,
 	ns *corev1.Namespace, tmpl sharepath.Template, expanded string) (ctrl.Result, bool, error) {
 	perNamespace := tmpl.PerNamespace()
-	if !perNamespace && share.Spec.Provision == nil {
+	// A preparer pod creates directories of a source PersistentVolume; with spec.source the access
+	// point does, and the record only pins the namespace.
+	prepare := share.Spec.Provision != nil && share.Spec.Source == nil
+	if !perNamespace && !prepare {
 		return ctrl.Result{}, false, nil
 	}
 	nsName, nsUID := "", types.UID("")
@@ -262,7 +288,7 @@ func (r *ProvisionerReconciler) directory(ctx context.Context, pvc *corev1.Persi
 			}
 			return ctrl.Result{}, true, err
 		}
-		if share.Spec.Provision == nil {
+		if !prepare {
 			return ctrl.Result{}, false, nil
 		}
 		res, err := r.pending(pvc, sharedfsv1alpha1.EventDirectoryNotReady, fmt.Sprintf("preparing directory %s (%s)", expanded, name))
@@ -277,7 +303,7 @@ func (r *ProvisionerReconciler) directory(ctx context.Context, pvc *corev1.Persi
 				"if this namespace should own it, an admin deletes FilesystemShareDirectory %s", expanded, name))
 		return res, true, err
 	}
-	if share.Spec.Provision == nil {
+	if !prepare {
 		return ctrl.Result{}, false, nil
 	}
 	if c := meta.FindStatusCondition(dir.Status.Conditions, sharedfsv1alpha1.ConditionPrepared); c == nil || c.Status != metav1.ConditionTrue {
@@ -456,6 +482,7 @@ func (r *ProvisionerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&sharedfsv1alpha1.FilesystemShare{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfShare),
 			builder.WithPredicates(shareChanged)).
 		Watches(&sharedfsv1alpha1.FilesystemShareDirectory{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfDirectory)).
+		Watches(&sharedfsv1alpha1.FilesystemShareAccessPoint{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfAccessPoint)).
 		Watches(&corev1.PersistentVolume{}, handler.EnqueueRequestsFromMapFunc(claimOfPV)).
 		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.MaxConcurrentReconciles, 1)}).
 		Named("provisioner").
@@ -491,6 +518,15 @@ func (r *ProvisionerReconciler) claimsOfDirectory(ctx context.Context, o client.
 		return nil
 	}
 	return r.claimsOfClasses(ctx, ClassNames(&share), dir.Spec.Namespace)
+}
+
+func (r *ProvisionerReconciler) claimsOfAccessPoint(ctx context.Context, o client.Object) []reconcile.Request {
+	ap := o.(*sharedfsv1alpha1.FilesystemShareAccessPoint)
+	var share sharedfsv1alpha1.FilesystemShare
+	if err := r.Get(ctx, types.NamespacedName{Name: ap.Spec.ShareRef.Name}, &share); err != nil {
+		return nil
+	}
+	return r.claimsOfClasses(ctx, ClassNames(&share), ap.Spec.Namespace)
 }
 
 func (r *ProvisionerReconciler) claimsOfClasses(ctx context.Context, names sharedfsv1alpha1.StorageClassNames, namespace string) []reconcile.Request {

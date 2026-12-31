@@ -26,12 +26,20 @@ const (
 	// directory's project has the share's limits.
 	ConditionQuotaApplied = "QuotaApplied"
 	// ConditionAccessPointVerified is set on a share with spec.source: whether sharedfs has
-	// checked where its access points are rooted. It does not yet check any.
+	// checked where its access points are rooted.
 	ConditionAccessPointVerified = "AccessPointVerified"
 )
 
-// ReasonUnverified is the reason of AccessPointVerified while the admin's statement is all there is.
-const ReasonUnverified = "Unverified"
+// Reasons of AccessPointVerified on a share and of Ready on a FilesystemShareAccessPoint.
+const (
+	// ReasonUnverified: the admin's statement is all there is.
+	ReasonUnverified          = "Unverified"
+	ReasonVerified            = "Verified"
+	ReasonAccessPointMismatch = "AccessPointMismatch"
+	ReasonAccessPointPending  = "AccessPointPending"
+	ReasonAccessPointRefused  = "AccessPointRefused"
+	ReasonAccessPointFailed   = "AccessPointFailed"
+)
 
 // Reasons of FilesystemShare Ready.
 const (

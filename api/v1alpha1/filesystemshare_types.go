@@ -125,8 +125,10 @@ type AccessPointSource struct {
 	// +kubebuilder:validation:Pattern=`^fs-[0-9a-f]{8,40}$`
 	FileSystemID string `json:"fileSystemId"`
 
-	// +required
-	AccessPoints AccessPoints `json:"accessPoints"`
+	// accessPoints that exist, for a fixed path. Without them the access-point controller, which
+	// has to be installed, makes one for each path and access.
+	// +optional
+	AccessPoints AccessPoints `json:"accessPoints,omitzero"`
 }
 
 // ShareSource is a source named directly instead of through a PersistentVolume.
@@ -139,7 +141,8 @@ type ShareSource struct {
 // FilesystemShareSpec offers one path of an existing file system to the namespaces its grants
 // select. The whole spec except grants is immutable.
 // +kubebuilder:validation:XValidation:rule="has(self.persistentVolumeRef) != has(self.source)",message="set exactly one of persistentVolumeRef and source"
-// +kubebuilder:validation:XValidation:rule="!has(self.source) || (!self.path.contains('{namespace}') && !has(self.provision))",message="with source, the path is fixed (no {namespace}) and nothing is provisioned: the access points already exist"
+// +kubebuilder:validation:XValidation:rule="!has(self.source) || !has(self.source.s3Files.accessPoints) || (!self.path.contains('{namespace}') && !has(self.provision))",message="with accessPoints, the path is fixed (no {namespace}) and nothing is provisioned: they already exist"
+// +kubebuilder:validation:XValidation:rule="!has(self.source) || !has(self.provision) || (self.provision.uid > 0 && !has(self.provision.quota))",message="with source, provision needs a uid above 0 (the access point acts as it) and takes no quota"
 // +kubebuilder:validation:XValidation:rule="has(self.source) == has(oldSelf.source) && (!has(self.source) || self.source == oldSelf.source)",message="only grants and quota limits can change; create a new FilesystemShare instead"
 // +kubebuilder:validation:XValidation:rule="has(self.persistentVolumeRef) == has(oldSelf.persistentVolumeRef) && (!has(self.persistentVolumeRef) || self.persistentVolumeRef == oldSelf.persistentVolumeRef) && self.path == oldSelf.path && (has(self.provision) == has(oldSelf.provision)) && (!has(self.provision) || (self.provision.uid == oldSelf.provision.uid && self.provision.gid == oldSelf.provision.gid && self.provision.mode == oldSelf.provision.mode))",message="only grants and quota limits can change; create a new FilesystemShare instead"
 type FilesystemShareSpec struct {

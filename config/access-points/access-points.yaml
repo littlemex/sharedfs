@@ -1,0 +1,111 @@
+# The optional access-point controller, for shares with spec.source and no accessPoints, and to
+# check the ones that list them. Apply after config/default, with the file systems it may act on in
+# --file-systems. Give its service account AWS credentials (EKS Pod Identity or IRSA) for these
+# actions on those file systems and their access points, and nothing else:
+#   s3files:CreateAccessPoint, s3files:GetAccessPoint, s3files:DeleteAccessPoint, s3files:TagResource
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sharedfs-access-point-controller
+  namespace: sharedfs-system
+  labels:
+    app.kubernetes.io/name: sharedfs
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: sharedfs-access-point-controller
+  labels:
+    app.kubernetes.io/name: sharedfs
+rules:
+- apiGroups: [sharedfs.io]
+  resources: [filesystemshareaccesspoints]
+  verbs: [get, list, watch, patch]
+- apiGroups: [sharedfs.io]
+  resources: [filesystemshareaccesspoints/status]
+  verbs: [get, patch]
+- apiGroups: [sharedfs.io]
+  resources: [filesystemshares]
+  verbs: [get, list, watch]
+- apiGroups: [""]
+  resources: [persistentvolumes]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: sharedfs-access-point-controller
+  labels:
+    app.kubernetes.io/name: sharedfs
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: sharedfs-access-point-controller}
+subjects:
+- {kind: ServiceAccount, name: sharedfs-access-point-controller, namespace: sharedfs-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sharedfs-access-point-leader-election
+  namespace: sharedfs-system
+  labels:
+    app.kubernetes.io/name: sharedfs
+rules:
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: ["", events.k8s.io]
+  resources: [events]
+  verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sharedfs-access-point-leader-election
+  namespace: sharedfs-system
+  labels:
+    app.kubernetes.io/name: sharedfs
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sharedfs-access-point-leader-election}
+subjects:
+- {kind: ServiceAccount, name: sharedfs-access-point-controller, namespace: sharedfs-system}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sharedfs-access-point-controller
+  namespace: sharedfs-system
+  labels:
+    app.kubernetes.io/name: sharedfs
+    control-plane: access-point-controller
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {control-plane: access-point-controller}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sharedfs
+        control-plane: access-point-controller
+    spec:
+      serviceAccountName: sharedfs-access-point-controller
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+      - name: manager
+        image: controller:latest   # the controller's own image
+        command: [/manager]
+        args: [access-point-controller, --file-systems=]
+        env:
+        - {name: AWS_REGION, value: ""}
+        ports:
+        - {containerPort: 8081, name: health, protocol: TCP}
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities: {drop: [ALL]}
+        livenessProbe:
+          httpGet: {path: /healthz, port: 8081}
+        readinessProbe:
+          httpGet: {path: /readyz, port: 8081}
+        resources:
+          requests: {cpu: 10m, memory: 64Mi}
+          limits: {memory: 256Mi}
