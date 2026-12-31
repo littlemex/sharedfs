@@ -10,6 +10,7 @@ import (
 
 	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
 	"github.com/littlemex/sharedfs/internal/backend"
+	"github.com/littlemex/sharedfs/internal/sharepath"
 )
 
 // Source is the allow-listed copy of a source PersistentVolume that generated volumes are built
@@ -81,6 +82,30 @@ func Resolve(pv *corev1.PersistentVolume) (*Source, error) {
 		s.Reserved, s.ReservedFor, s.Bound = true, ref.Namespace, ref.UID != ""
 	}
 	return s, nil
+}
+
+// ResolveFor reads the source of a share that was found Ready, for something that is about to be
+// mounted from it. It refuses a source that is not the file system the share was checked with, or
+// that cannot mount the share's directory: the verdict may be older than the volume, and what such
+// a source would render is another directory than the share gives, up to the whole file system.
+func ResolveFor(share *sharedfsv1alpha1.FilesystemShare, pv *corev1.PersistentVolume) (*Source, error) {
+	src, err := Resolve(pv)
+	if err != nil {
+		return nil, err
+	}
+	if share.Spec.Path != sharepath.Root && !src.Backend.Capabilities().SubDirectories {
+		return nil, &SourceError{sharedfsv1alpha1.ReasonSubPathUnsupported,
+			fmt.Sprintf("driver %s cannot mount a directory below the root", src.Backend.Driver())}
+	}
+	if res := share.Status.Resolved; res != nil {
+		checked, _ := Recorded(res)
+		wasFS, wasBase := checked.Identity()
+		if fs, base := src.Identity(); fs != wasFS || base != wasBase {
+			return nil, &SourceError{sharedfsv1alpha1.ReasonSourceChanged,
+				fmt.Sprintf("%s is another file system than the share was checked with", pv.Name)}
+		}
+	}
+	return src, nil
 }
 
 // Status is the informational copy shown on the FilesystemShare.

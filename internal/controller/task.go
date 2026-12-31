@@ -281,7 +281,7 @@ func (t *task) source(ctx context.Context, dir *sharedfsv1alpha1.FilesystemShare
 	if err := t.Get(ctx, types.NamespacedName{Name: share.Spec.PersistentVolumeRef.Name}, &pv); err != nil {
 		return nil, err
 	}
-	src, err := volume.Resolve(&pv)
+	src, err := volume.ResolveFor(&share, &pv)
 	if err != nil {
 		return nil, nil
 	}
