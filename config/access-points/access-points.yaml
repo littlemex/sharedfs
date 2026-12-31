@@ -1,13 +1,23 @@
 # The optional access-point controller, for shares with spec.source and no accessPoints, and to
-# check the ones that list them. Apply after config/default, with the file systems it may act on in
-# --file-systems. Give its service account AWS credentials (EKS Pod Identity or IRSA) for these
+# check the ones that list them. Apply after config/default, after setting the image (the controller's
+# own), AWS_REGION, and the file systems it may act on in --file-systems (it exits without). Give its service account AWS credentials (EKS Pod Identity or IRSA) for these
 # actions on those file systems and their access points, and nothing else:
-#   s3files:CreateAccessPoint, s3files:GetAccessPoint, s3files:DeleteAccessPoint, s3files:TagResource
+#   s3files:CreateAccessPoint, s3files:GetAccessPoint, s3files:ListAccessPoints,
+#   s3files:DeleteAccessPoint, s3files:TagResource
+# A namespace of its own: neither the core controller nor its pods can act on what runs here.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sharedfs-access-points
+  labels:
+    app.kubernetes.io/name: sharedfs
+    pod-security.kubernetes.io/enforce: restricted
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: sharedfs-access-point-controller
-  namespace: sharedfs-system
+  namespace: sharedfs-access-points
   labels:
     app.kubernetes.io/name: sharedfs
 ---
@@ -28,7 +38,7 @@ rules:
   resources: [filesystemshares]
   verbs: [get, list, watch]
 - apiGroups: [""]
-  resources: [persistentvolumes]
+  resources: [persistentvolumes, namespaces]
   verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -39,13 +49,13 @@ metadata:
     app.kubernetes.io/name: sharedfs
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: sharedfs-access-point-controller}
 subjects:
-- {kind: ServiceAccount, name: sharedfs-access-point-controller, namespace: sharedfs-system}
+- {kind: ServiceAccount, name: sharedfs-access-point-controller, namespace: sharedfs-access-points}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: sharedfs-access-point-leader-election
-  namespace: sharedfs-system
+  namespace: sharedfs-access-points
   labels:
     app.kubernetes.io/name: sharedfs
 rules:
@@ -60,18 +70,18 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: sharedfs-access-point-leader-election
-  namespace: sharedfs-system
+  namespace: sharedfs-access-points
   labels:
     app.kubernetes.io/name: sharedfs
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sharedfs-access-point-leader-election}
 subjects:
-- {kind: ServiceAccount, name: sharedfs-access-point-controller, namespace: sharedfs-system}
+- {kind: ServiceAccount, name: sharedfs-access-point-controller, namespace: sharedfs-access-points}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: sharedfs-access-point-controller
-  namespace: sharedfs-system
+  namespace: sharedfs-access-points
   labels:
     app.kubernetes.io/name: sharedfs
     control-plane: access-point-controller

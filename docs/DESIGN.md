@@ -59,7 +59,7 @@ Group `sharedfs.io`, version `v1alpha1`.
 | Field | Meaning |
 |---|---|
 | `spec.persistentVolumeRef` | The existing PersistentVolume of the file system. It must be bound or reserved |
-| `spec.source` | Instead of it: a file system mounted through access points that exist (`s3Files`). Fixed path, nothing provisioned |
+| `spec.source` | Instead of it: an S3 Files file system (`s3Files`), with access points that exist (fixed path, nothing provisioned) or made by the access-point controller |
 | `spec.path` | `"/"`, or relative segments of `[A-Za-z0-9._-]` (not starting with `.` or `-`), or `{namespace}` as a whole segment. At most 32 segments of 255 bytes, 1024 bytes in all |
 | `spec.grants[]` | `{namespaceSelector, access}`. A claim needs one grant that selects its namespace and allows the access of its class. Selectors must not be empty |
 | `spec.provision` | Optional `{uid, gid, mode, quota}`: create the directory on first use, and limit it with a project quota (`quota: {storage, inodes}`, the only part that may change) |

@@ -29,6 +29,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
 	"github.com/littlemex/sharedfs/internal/accesspoint"
@@ -71,6 +72,17 @@ func (f *fakeAWS) Describe(_ context.Context, id string) (accesspoint.Info, erro
 	return info, nil
 }
 
+func (f *fakeAWS) Find(_ context.Context, fileSystemID, name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for token, id := range f.tokens {
+		if info, ok := f.points[id]; ok && "sharedfs-"+token == name && info.FileSystemID == fileSystemID {
+			return id, nil
+		}
+	}
+	return "", nil
+}
+
 func (f *fakeAWS) Delete(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -92,7 +104,7 @@ var _ = Describe("The access-point controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 		aws, fs = newFakeAWS(), hexID("fs-")
-		r = &accesspoint.Reconciler{Client: k8sClient, AWS: aws, FileSystems: []string{fs}}
+		r = &accesspoint.Reconciler{Client: k8sClient, Live: k8sClient, AWS: aws, FileSystems: []string{fs}}
 	})
 
 	requests := func(s *sharedfsv1alpha1.FilesystemShare) []sharedfsv1alpha1.FilesystemShareAccessPoint {
@@ -166,6 +178,63 @@ var _ = Describe("The access-point controller", func() {
 				haveCondition(metav1.ConditionFalse, sharedfsv1alpha1.ReasonAccessPointRefused))
 		}
 		Expect(aws.asked).To(BeEmpty())
+	})
+
+	It("makes nothing for a request the core would not have made", func() {
+		ns := namespace("") // exists, not granted
+		create(ns)
+		s := managed("teams/{namespace}")
+		create(s)
+		readyShare(s)
+		for _, name := range []string{ns.Name, "nobody"} {
+			path := "teams/" + name
+			ap := &sharedfsv1alpha1.FilesystemShareAccessPoint{
+				ObjectMeta: metav1.ObjectMeta{Name: accesspoint.Name(s.UID, path, sharedfsv1alpha1.AccessReadWrite)},
+				Spec: sharedfsv1alpha1.FilesystemShareAccessPointSpec{
+					ShareRef:  sharedfsv1alpha1.ShareReference{Name: s.Name, UID: s.UID},
+					Namespace: name, Path: path, Access: sharedfsv1alpha1.AccessReadWrite,
+				},
+			}
+			Expect(controllerutil.SetOwnerReference(s, ap, k8sClient.Scheme())).To(Succeed())
+			create(ap)
+			serve(ap.Name)
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ap), ap)).To(Succeed())
+			Expect(meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady)).To(
+				haveCondition(metav1.ConditionFalse, sharedfsv1alpha1.ReasonAccessPointRefused), name)
+		}
+		Expect(aws.asked).To(BeEmpty())
+	})
+
+	It("finds again what it made and did not record, and hands out nothing that is going", func() {
+		ns := namespace("a")
+		create(ns)
+		s := managed("scratch/again")
+		create(s)
+		readyShare(s)
+		first := claim(ns.Name, s.Name+"-rw")
+		create(first)
+		Eventually(func() int { return len(requests(s)) }, timeout, interval).Should(Equal(1))
+		ap := requests(s)[0]
+		serve(ap.Name)
+		provisioned(first)
+		// The record is lost after the access point was made.
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&ap), &ap)).To(Succeed())
+		id := ap.Status.AccessPointID
+		ap.Status = sharedfsv1alpha1.FilesystemShareAccessPointStatus{}
+		Expect(k8sClient.Status().Update(ctx, &ap)).To(Succeed())
+		serve(ap.Name)
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&ap), &ap)).To(Succeed())
+		Expect(ap.Status.AccessPointID).To(Equal(id))
+		Expect(aws.points).To(HaveLen(1))
+
+		Expect(k8sClient.Delete(ctx, &ap)).To(Succeed())
+		second := claim(ns.Name, s.Name+"-rw")
+		create(second)
+		neverProvisioned(second)
+		// Removed in AWS by hand: nothing is left to wait for.
+		Expect(aws.Delete(ctx, id)).To(Succeed())
+		serve(ap.Name)
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(&ap), &ap))).To(BeTrue())
 	})
 
 	It("acts only on the file systems it was told about", func() {

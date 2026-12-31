@@ -192,7 +192,7 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 			return ctrl.Result{}, err
 		}
 		cond := meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady)
-		if cond == nil || cond.Status != metav1.ConditionTrue || ap.Status.AccessPointID == "" ||
+		if cond == nil || cond.Status != metav1.ConditionTrue || ap.Status.AccessPointID == "" || !ap.DeletionTimestamp.IsZero() ||
 			ap.Status.FileSystemID != share.Spec.Source.S3Files.FileSystemID {
 			reason := sharedfsv1alpha1.ReasonAccessPointPending
 			if cond != nil {
@@ -482,7 +482,8 @@ func (r *ProvisionerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&sharedfsv1alpha1.FilesystemShare{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfShare),
 			builder.WithPredicates(shareChanged)).
 		Watches(&sharedfsv1alpha1.FilesystemShareDirectory{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfDirectory)).
-		Watches(&sharedfsv1alpha1.FilesystemShareAccessPoint{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfAccessPoint)).
+		Watches(&sharedfsv1alpha1.FilesystemShareAccessPoint{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfAccessPoint),
+			builder.WithPredicates(accessPointChanged)).
 		Watches(&corev1.PersistentVolume{}, handler.EnqueueRequestsFromMapFunc(claimOfPV)).
 		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.MaxConcurrentReconciles, 1)}).
 		Named("provisioner").

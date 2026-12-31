@@ -66,7 +66,7 @@ func runAccessPointController(ctx context.Context, fileSystems []string, probes 
 	if err != nil {
 		return err
 	}
-	r := &accesspoint.Reconciler{Client: mgr.GetClient(), FileSystems: fileSystems,
+	r := &accesspoint.Reconciler{Client: mgr.GetClient(), Live: mgr.GetAPIReader(), FileSystems: fileSystems,
 		AWS: accesspoint.S3Files{Client: s3files.NewFromConfig(aws)}}
 	if err := r.SetupWithManager(mgr); err != nil {
 		return err

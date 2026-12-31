@@ -118,8 +118,8 @@ type AccessPoints struct {
 }
 
 // AccessPointSource is a file system mounted through access points, without a source
-// PersistentVolume. sharedfs cannot see where an access point is rooted: spec.path is the admin's
-// statement of it, used to detect overlapping shares.
+// PersistentVolume. For access points the admin lists, spec.path states their root, which only the
+// access-point controller can check; it is what overlapping shares are detected by.
 type AccessPointSource struct {
 	// +required
 	// +kubebuilder:validation:Pattern=`^fs-[0-9a-f]{8,40}$`

@@ -10,6 +10,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
 	"github.com/littlemex/sharedfs/internal/accesspoint"
@@ -70,3 +72,12 @@ func checkSuppliedAccessPoints(ctx context.Context, c client.Client, share *shar
 	}
 	return mismatch, verified, nil
 }
+
+// accessPointChanged passes the events of a request that can change what the core does: its
+// readiness, the reason, or the access point it names.
+var accessPointChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
+	x, y := e.ObjectOld.(*sharedfsv1alpha1.FilesystemShareAccessPoint), e.ObjectNew.(*sharedfsv1alpha1.FilesystemShareAccessPoint)
+	c, d := meta.FindStatusCondition(x.Status.Conditions, sharedfsv1alpha1.ConditionReady), meta.FindStatusCondition(y.Status.Conditions, sharedfsv1alpha1.ConditionReady)
+	return x.Status.AccessPointID != y.Status.AccessPointID || (c == nil) != (d == nil) ||
+		(c != nil && (c.Status != d.Status || c.Reason != d.Reason))
+}}

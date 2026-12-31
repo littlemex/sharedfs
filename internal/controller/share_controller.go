@@ -565,7 +565,7 @@ func (r *ShareReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// A share's change can change another share's overlap verdict.
 		Watches(&sharedfsv1alpha1.FilesystemShare{}, handler.EnqueueRequestsFromMapFunc(r.allShares),
 			builder.WithPredicates(shareChanged)).
-		Owns(&sharedfsv1alpha1.FilesystemShareAccessPoint{}, builder.MatchEveryOwner).
+		Owns(&sharedfsv1alpha1.FilesystemShareAccessPoint{}, builder.MatchEveryOwner, builder.WithPredicates(accessPointChanged)).
 		Named("filesystemshare").
 		Complete(r)
 }
