@@ -2,9 +2,9 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -33,6 +33,9 @@ import (
 // eventRefresh re-emits a Pending claim's reason before its Event expires (about an hour), so
 // `kubectl describe pvc` keeps saying why.
 const eventRefresh = 30 * time.Minute
+
+// policyRetry is how soon a volume an admission policy refused is tried again.
+const policyRetry = time.Minute
 
 // ProvisionerReconciler is the external provisioner of the shares' StorageClasses. For a
 // Pending claim it checks the grant and the directory record and creates the PersistentVolume;
@@ -130,11 +133,11 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 		// A root process can move its files to any project (measured), into a quota's directory
 		// or out of it, so where any share of the file system has a quota, every read-write writer
 		// must be unable to run as root.
-		var sourcePV corev1.PersistentVolume
-		if err := r.Get(ctx, types.NamespacedName{Name: share.Spec.PersistentVolumeRef.Name}, &sourcePV); err != nil {
-			return ctrl.Result{}, client.IgnoreNotFound(err)
+		src, _, err := shareSource(ctx, r.Client, share)
+		if err != nil {
+			return ctrl.Result{}, err
 		}
-		if src, err := volume.Resolve(&sourcePV); err == nil {
+		if src != nil {
 			fs, _ := src.Identity()
 			if quoted, err := quotaOnFilesystem(ctx, r.Client, fs); err != nil {
 				return ctrl.Result{}, err
@@ -146,18 +149,29 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 		}
 	}
 
-	var sourcePV corev1.PersistentVolume
-	if err := r.Get(ctx, types.NamespacedName{Name: share.Spec.PersistentVolumeRef.Name}, &sourcePV); err != nil {
+	src, bad, err := shareSource(ctx, r.Client, share)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
-	src, err := volume.ResolveFor(share, &sourcePV)
-	if err == nil && !src.Reserved {
-		err = errors.New("the source is no longer reserved")
+	if bad == nil {
+		bad = checkResolved(share, src)
+	}
+	if bad == nil && !src.Reserved {
+		bad = &volume.SourceError{Reason: sharedfsv1alpha1.ReasonSourceUnreserved, Message: "the source is no longer reserved"}
+	}
+	if bad != nil && bad.Reason == sharedfsv1alpha1.ReasonSourceNotFound {
+		// Gone for a moment, perhaps: retry with backoff rather than after eventRefresh, since a
+		// source that is back before the share is checked wakes nothing.
+		return ctrl.Result{}, apierrors.NewNotFound(corev1.Resource("persistentvolumes"), share.Spec.PersistentVolumeRef.Name)
 	}
 	tmpl, perr := sharepath.Parse(share.Spec.Path)
-	if err != nil || perr != nil {
+	if bad != nil || perr != nil {
 		// The share was Ready a moment ago; its own reconcile turns it not Ready.
 		return r.pending(pvc, sharedfsv1alpha1.EventShareNotReady, fmt.Sprintf("FilesystemShare %s is not Ready: its source changed", share.Name))
+	}
+	if !src.Backend.Has(src.VolumeAttributes, access) {
+		return r.pending(pvc, sharedfsv1alpha1.EventUnsupportedClaim, fmt.Sprintf(
+			"FilesystemShare %s has no access point for %s claims", share.Name, access))
 	}
 	expanded, err := tmpl.Expand(ns.Name)
 	if err != nil {
@@ -175,6 +189,15 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 	if err := r.Create(ctx, pv); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			return ctrl.Result{}, nil
+		}
+		if share.Spec.Source != nil && strings.Contains(err.Error(), "ValidatingAdmissionPolicy") {
+			// The guard refused (for example a file system that is not listed). The tenant is told
+			// no more than that, and the admin's fix is picked up soon.
+			logf.FromContext(ctx).Error(err, "a policy refused the volume", "share", share.Name)
+			res, perr := r.pending(pvc, sharedfsv1alpha1.EventShareNotReady, fmt.Sprintf(
+				"FilesystemShare %s: a cluster policy refused the volume; ask the administrator", share.Name))
+			res.RequeueAfter = policyRetry
+			return res, perr
 		}
 		if apierrors.IsInvalid(err) {
 			return r.pending(pvc, sharedfsv1alpha1.EventUnsupportedClaim, "the volume for this claim is invalid: "+err.Error())

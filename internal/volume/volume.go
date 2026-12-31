@@ -96,7 +96,7 @@ func MountOptions(src *Source, access sharedfsv1alpha1.Access) []string {
 
 // Attributes are the source's volume attributes pointing at an expanded path.
 func Attributes(src *Source, expanded string) map[string]string {
-	return src.Backend.VolumeSource(src.VolumeAttributes, "", expanded).VolumeAttributes
+	return src.Backend.VolumeSource(src.VolumeAttributes, "", expanded, sharedfsv1alpha1.AccessReadWrite).VolumeAttributes
 }
 
 // AccessModes lists the driver's mode first: kubelet passes the first one to the driver, and the
@@ -157,7 +157,7 @@ func PV(c Claim) *corev1.PersistentVolume {
 				Namespace: pvc.Namespace, Name: pvc.Name, UID: pvc.UID,
 			},
 			PersistentVolumeSource: corev1.PersistentVolumeSource{
-				CSI: c.Source.Backend.VolumeSource(c.Source.VolumeAttributes, handlePrefix+string(pvc.UID), c.ExpandedPath),
+				CSI: c.Source.Backend.VolumeSource(c.Source.VolumeAttributes, handlePrefix+string(pvc.UID), c.ExpandedPath, c.Access),
 			},
 		},
 	}
@@ -189,7 +189,7 @@ func InternalPV(name string, dir *sharedfsv1alpha1.FilesystemShareDirectory, src
 				Namespace: claim.Namespace, Name: claim.Name, UID: claim.UID,
 			},
 			PersistentVolumeSource: corev1.PersistentVolumeSource{
-				CSI: src.Backend.VolumeSource(src.VolumeAttributes, handlePrefix+name, path),
+				CSI: src.Backend.VolumeSource(src.VolumeAttributes, handlePrefix+name, path, sharedfsv1alpha1.AccessReadWrite),
 			},
 		},
 	}

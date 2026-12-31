@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -92,6 +91,10 @@ func (r *ShareReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	setCondition(&share.Status.Conditions, share.Generation, sharedfsv1alpha1.ConditionReady,
 		reason == sharedfsv1alpha1.ReasonResolved, reason, msg)
+	if share.Spec.Source != nil {
+		setCondition(&share.Status.Conditions, share.Generation, sharedfsv1alpha1.ConditionAccessPointVerified, false,
+			sharedfsv1alpha1.ReasonUnverified, "the access points' file system and root are as the admin states them; overlap is judged by spec.path")
+	}
 	metrics.SetShareReady(share.Name, strconv.FormatBool(reason == sharedfsv1alpha1.ReasonResolved), reason)
 	return ctrl.Result{}, r.updateStatus(ctx, &share, before)
 }
@@ -108,21 +111,12 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 	if err := validateGrants(share); err != nil {
 		return sharedfsv1alpha1.ReasonInvalidGrant, err.Error(), nil
 	}
-	var pv corev1.PersistentVolume
-	err = r.Get(ctx, types.NamespacedName{Name: share.Spec.PersistentVolumeRef.Name}, &pv)
-	if apierrors.IsNotFound(err) {
-		return sharedfsv1alpha1.ReasonSourceNotFound, fmt.Sprintf("PersistentVolume %s not found", share.Spec.PersistentVolumeRef.Name), nil
-	}
+	src, bad, err := shareSource(ctx, r.Client, share)
 	if err != nil {
 		return "", "", err
 	}
-	src, err := volume.Resolve(&pv)
-	if err != nil {
-		var se *volume.SourceError
-		if errors.As(err, &se) {
-			return se.Reason, se.Message, nil
-		}
-		return "", "", err
+	if bad != nil {
+		return bad.Reason, bad.Message, nil
 	}
 	records, err := r.records(ctx, share)
 	if err != nil {
@@ -136,7 +130,7 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 		nfs, nbase := src.Identity()
 		if ofs != nfs || obase != nbase {
 			return sharedfsv1alpha1.ReasonSourceChanged, fmt.Sprintf(
-				"PersistentVolume %s now points at another file system than the %d volume(s) and %d directory record(s) of this share; restore it, or create a new share", pv.Name, share.Status.Volumes, records), nil
+				"PersistentVolume %s now points at another file system than the %d volume(s) and %d directory record(s) of this share; restore it, or create a new share", share.Spec.PersistentVolumeRef.Name, share.Status.Volumes, records), nil
 		}
 	}
 	share.Status.Resolved = src.Status()
@@ -144,9 +138,13 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 		return sharedfsv1alpha1.ReasonSubPathUnsupported,
 			fmt.Sprintf("driver %s cannot mount a directory below the root; use path \"/\"", src.Backend.Driver()), nil
 	}
+	if caps := src.Backend.Capabilities(); (path.PerNamespace() && !caps.PerNamespace) || (share.Spec.Provision != nil && !caps.Provision) {
+		return sharedfsv1alpha1.ReasonSubPathUnsupported,
+			fmt.Sprintf("%s shares take a fixed path and provision nothing", src.Backend.Driver()), nil
+	}
 	if !src.Reserved {
 		return sharedfsv1alpha1.ReasonSourceUnreserved, fmt.Sprintf(
-			"PersistentVolume %s is neither bound nor reserved with claimRef, so any namespace could bind it directly and skip the grants; reserve it", pv.Name), nil
+			"PersistentVolume %s is neither bound nor reserved with claimRef, so any namespace could bind it directly and skip the grants; reserve it", share.Spec.PersistentVolumeRef.Name), nil
 	}
 	if !src.Bound && src.ReservedFor != "" {
 		// Reserved by name only: whoever creates that namespace and a claim of that name takes
@@ -154,7 +152,7 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 		var ns corev1.Namespace
 		if err := r.Get(ctx, types.NamespacedName{Name: src.ReservedFor}, &ns); apierrors.IsNotFound(err) {
 			return sharedfsv1alpha1.ReasonSourceUnreserved, fmt.Sprintf(
-				"PersistentVolume %s is reserved for namespace %s, which does not exist: create it as an admin namespace, or bind the volume", pv.Name, src.ReservedFor), nil
+				"PersistentVolume %s is reserved for namespace %s, which does not exist: create it as an admin namespace, or bind the volume", share.Spec.PersistentVolumeRef.Name, src.ReservedFor), nil
 		} else if err != nil {
 			return "", "", err
 		}
@@ -163,6 +161,9 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 		return reason, msg, err
 	}
 	var warnings []string
+	if w := missingAccessPoint(share, src); w != "" {
+		warnings = append(warnings, w)
+	}
 	if overlap, warn, err := r.checkOverlap(ctx, share, src); err != nil {
 		return "", "", err
 	} else if overlap != "" {
@@ -237,6 +238,16 @@ func (r *ShareReconciler) quotaWarning(ctx context.Context, share *sharedfsv1alp
 		strings.Join(shown, ", ")), nil
 }
 
+// missingAccessPoint names a granted access that the source cannot be mounted with.
+func missingAccessPoint(share *sharedfsv1alpha1.FilesystemShare, src *volume.Source) string {
+	for _, g := range share.Spec.Grants {
+		if !src.Backend.Has(src.VolumeAttributes, g.Access) {
+			return fmt.Sprintf("a grant allows %s, which has no access point: such claims stay Pending", g.Access)
+		}
+	}
+	return ""
+}
+
 // checkDriver refuses drivers whose CSIDriver object would undo the guarantees: a "File"
 // fsGroupPolicy lets kubelet chown the shared tree recursively for any pod's fsGroup, and the
 // Ephemeral lifecycle lets pods mount the file system inline without any PersistentVolume.
@@ -289,6 +300,14 @@ func (r *ShareReconciler) checkOverlap(ctx context.Context, share *sharedfsv1alp
 		if osrc == nil {
 			continue
 		}
+		// Before the file systems are compared: a share that names the wrong file system for an
+		// access point is found too.
+		if why := accessPointConflict(share, other); why != "" {
+			if createdAfter(share, other) {
+				return why, "", nil
+			}
+			continue // the other one, created later, gives way
+		}
 		ofs, obase := osrc.Identity()
 		if ofs != fs {
 			continue
@@ -329,17 +348,42 @@ func (r *ShareReconciler) checkOverlap(ctx context.Context, share *sharedfsv1alp
 	return "", strings.Join(warnings, "; "), nil
 }
 
+// accessPointConflict says why two shares may not name their access points as they do, or "".
+// An access point has one file system and one root, so shares naming it must say the same of
+// both (overlap is judged by what they say); and one that is one share's read-only access point
+// must not be another's read-write one.
+func accessPointConflict(share, other *sharedfsv1alpha1.FilesystemShare) string {
+	if share.Spec.Source == nil || other.Spec.Source == nil || share.Spec.Source.S3Files == nil || other.Spec.Source.S3Files == nil {
+		return ""
+	}
+	x, y := share.Spec.Source.S3Files, other.Spec.Source.S3Files
+	for _, id := range []string{x.AccessPoints.ReadWrite, x.AccessPoints.ReadOnly} {
+		if id == "" || (id != y.AccessPoints.ReadWrite && id != y.AccessPoints.ReadOnly) {
+			continue
+		}
+		switch {
+		case x.FileSystemID != y.FileSystemID || share.Spec.Path != other.Spec.Path:
+			return fmt.Sprintf("access point %s is also named by share %s, with file system %s and path %s; an access point has one of each",
+				id, other.Name, y.FileSystemID, other.Spec.Path)
+		case (id == x.AccessPoints.ReadWrite) != (id == y.AccessPoints.ReadWrite):
+			return fmt.Sprintf("access point %s is read-only in one of this share and share %s, and read-write in the other", id, other.Name)
+		}
+	}
+	return ""
+}
+
+// createdAfter orders two shares: by creation, then by UID, so both reach the same verdict.
+func createdAfter(a, b *sharedfsv1alpha1.FilesystemShare) bool {
+	if !a.CreationTimestamp.Equal(&b.CreationTimestamp) {
+		return b.CreationTimestamp.Before(&a.CreationTimestamp)
+	}
+	return a.UID > b.UID
+}
+
 // sourceOf resolves another share's source, or nil if it has none that resolves.
 func (r *ShareReconciler) sourceOf(ctx context.Context, share *sharedfsv1alpha1.FilesystemShare) (*volume.Source, error) {
-	var pv corev1.PersistentVolume
-	err := r.Get(ctx, types.NamespacedName{Name: share.Spec.PersistentVolumeRef.Name}, &pv)
-	if client.IgnoreNotFound(err) != nil {
-		return nil, err
-	}
-	if err == nil {
-		if src, err := volume.Resolve(&pv); err == nil {
-			return src, nil
-		}
+	if src, _, err := shareSource(ctx, r.Client, share); err != nil || src != nil {
+		return src, err
 	}
 	// The source is gone or changed, but volumes made from it may remain: compare what they mount.
 	if res := share.Status.Resolved; res != nil && share.Status.Volumes > 0 {

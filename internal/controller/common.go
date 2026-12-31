@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"maps"
 
@@ -69,6 +70,42 @@ const (
 	annotationOn          = "true" // the value that turns an opt-in annotation on
 )
 
+// shareSource resolves what a share's volumes are built from: spec.source, or its source
+// PersistentVolume. A source that cannot be used is a SourceError, not an error.
+func shareSource(ctx context.Context, c client.Reader, share *sharedfsv1alpha1.FilesystemShare) (*volume.Source, *volume.SourceError, error) {
+	var (
+		src *volume.Source
+		err error
+	)
+	if share.Spec.Source != nil {
+		src, err = volume.FromSpec(share.Spec.Source)
+	} else {
+		name := share.Spec.PersistentVolumeRef.Name
+		var pv corev1.PersistentVolume
+		if err := c.Get(ctx, types.NamespacedName{Name: name}, &pv); apierrors.IsNotFound(err) {
+			return nil, &volume.SourceError{Reason: sharedfsv1alpha1.ReasonSourceNotFound,
+				Message: fmt.Sprintf("PersistentVolume %s not found", name)}, nil
+		} else if err != nil {
+			return nil, nil, err
+		}
+		src, err = volume.Resolve(&pv)
+	}
+	var se *volume.SourceError
+	if errors.As(err, &se) {
+		return nil, se, nil
+	}
+	return src, nil, err
+}
+
+// checkResolved is volume.CheckResolved for a source about to be mounted from.
+func checkResolved(share *sharedfsv1alpha1.FilesystemShare, src *volume.Source) *volume.SourceError {
+	var se *volume.SourceError
+	if errors.As(volume.CheckResolved(share, src), &se) {
+		return se
+	}
+	return nil
+}
+
 // quotaOnFilesystem reports whether some share on the file system identified by fs has a quota.
 // A root process can move its own files to any project (measured), so a quota on one share is
 // only as safe as every read-write writer of the same file system.
@@ -82,14 +119,9 @@ func quotaOnFilesystem(ctx context.Context, c client.Reader, fs string) (bool, e
 		if s.Spec.Provision == nil || s.Spec.Provision.Quota == nil {
 			continue
 		}
-		var src *volume.Source
-		var pv corev1.PersistentVolume
-		err := c.Get(ctx, types.NamespacedName{Name: s.Spec.PersistentVolumeRef.Name}, &pv)
-		if err != nil && !apierrors.IsNotFound(err) {
+		src, _, err := shareSource(ctx, c, s)
+		if err != nil {
 			return false, err
-		}
-		if err == nil {
-			src, _ = volume.Resolve(&pv)
 		}
 		if src == nil && s.Status.Resolved != nil {
 			// Its source is gone or changed: judge by the copy it was last resolved to, so a
@@ -133,6 +165,9 @@ func grantFor(share *sharedfsv1alpha1.FilesystemShare, ns *corev1.Namespace, acc
 
 // grantsReadWrite reports whether any grant of the share allows ReadWrite.
 func grantsReadWrite(share *sharedfsv1alpha1.FilesystemShare) bool {
+	if s := share.Spec.Source; s != nil && s.S3Files != nil && s.S3Files.AccessPoints.ReadWrite == "" {
+		return false // nothing can be mounted read-write, whatever a grant says
+	}
 	for _, g := range share.Spec.Grants {
 		if g.Access == sharedfsv1alpha1.AccessReadWrite {
 			return true

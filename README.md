@@ -61,13 +61,13 @@ Pods write as a member of the directory's group: set `runAsGroup: 1000` or `supp
 
 | Guarantee | How |
 |---|---|
-| A volume mounts only its share's directory | The directory is appended to the Lustre `mountname` (`<mountname>/<path>`), so the client mounts that directory as its root. Lustre resolves the path itself and does not follow symlinks in it |
+| A volume mounts only its share's directory (FSx; for S3 Files see below) | The directory is appended to the Lustre `mountname` (`<mountname>/<path>`), so the client mounts that directory as its root. Lustre resolves the path itself and does not follow symlinks in it |
 | Only granted namespaces get a volume | A claim is provisioned only when a single grant of the share selects its namespace and allows the class's access. Otherwise it stays Pending with a `NotGranted` event |
 | Read-only is enforced at mount time | Read-only volumes carry the `ro` mount option. If the source mounts with `flock`, read-only volumes use `localflock` instead, so readers take no cluster-wide locks |
 | New mounts end when the grant ends | When a namespace loses its grant, a deadline (`--revocation-grace-period`, default 15 minutes) is written on the PersistentVolume, where tenants cannot edit it. If the grant is still missing at the deadline, sharedfs checks the live objects and then deletes the claim. Lowering a grant to ReadOnly withdraws read-write volumes too. Running pods keep their mount, and the claim stays Terminating, until they stop. A deleted claim is not recreated when the grant returns |
 | A mistake does not delete every claim | Deletions are rate-limited cluster-wide (`--revocations-per-minute`, default 30). The annotation `sharedfs.io/pause-revocation: "true"` on a share holds all of its revocations. A share that was force-deleted, or recreated with a new UID, holds its claims instead of revoking them (`RevocationHeld` event) |
 | A recreated namespace does not inherit a directory | For `{namespace}` paths, the namespace UID that first claimed the directory is recorded in a FilesystemShareDirectory. A later namespace with the same name gets `NamespaceRecreated` until an admin deletes the record |
-| Nested shares are checked | On one file system, when a share that grants ReadWrite may contain another share's directory, one of the two is not Ready (`OverlappingShare`) and gets no new volumes: the one that brought the conflict later, judged by when the outer share first granted ReadWrite and when the inner share was created. Existing volumes are never withdrawn by this check, so check the warning in a share's `Ready` message before adding ReadWrite to an outer share. Shares of the same directory are allowed (a read-write and a read-only share of one dataset), and paths that may coincide for some namespace only warn. The annotation `sharedfs.io/allow-overlap: "true"` on the outer share exempts it, for an admin's own root share |
+| Nested shares are checked | On one file system, when a share that grants ReadWrite may contain another share's directory, one of the two is not Ready (`OverlappingShare`) and gets no new volumes: the one that brought the conflict later, judged by when the outer share first granted ReadWrite and when the inner share was created. Existing volumes are never withdrawn by this check, so check the warning in a share's `Ready` message before adding ReadWrite to an outer share. For S3 Files, nesting is judged only by the paths the admin declares. Shares of the same directory are allowed (a read-write and a read-only share of one dataset), and paths that may coincide for some namespace only warn. The annotation `sharedfs.io/allow-overlap: "true"` on the outer share exempts it, for an admin's own root share |
 | Deleting a volume never deletes data | Provisioned volumes are marked `provisioned-by` sharedfs, so neither the PV controller nor the driver's provisioner acts on them. When a claim goes, sharedfs deletes only the PersistentVolume object |
 | A share is not deleted under its tenants | Its finalizer waits until no provisioned volume remains, and its status names up to five of the claims |
 
@@ -95,6 +95,32 @@ docker build -f Dockerfile.quota -t registry.example.com/sharedfs-quota:dev . &&
 
 Then start the controller with `--quota-namespace=sharedfs-quota --quota-image=registry.example.com/sharedfs-quota@sha256:...`.
 
+## S3 Files through access points (experimental)
+
+The mounts have been tried on a real cluster with volumes like the ones sharedfs renders (docs/DESIGN.md M29 to M34); the controller itself has not yet run against real S3 Files. A share can name an S3 Files file system and access points that exist, instead of a PersistentVolume:
+
+```yaml
+spec:
+  source:
+    s3Files:
+      fileSystemId: fs-0123456789abcdef0
+      accessPoints:
+        readWrite: fsap-0123456789abcdef0
+        readOnly: fsap-0fedcba9876543210
+  path: datasets
+  grants: [...]
+```
+
+The volumes are mounted by the EFS CSI driver (`efs.csi.aws.com`, v3.0.0 or later). A volume mounts whatever its access point is rooted at. The path is fixed (no `{namespace}`) and nothing is provisioned: no preparer, no quota. A claim whose access has no access point stays Pending; a read-only claim is never given the read-write one. sharedfs has no AWS credentials and does not look at the access points: `path` is your statement of their root, used to detect overlapping shares, and the share shows `AccessPointVerified: False`. With the guard policy (`config/policy`), list the file system in `accessPointFileSystems` of the `sharedfs-guard` ConfigMap.
+
+What you have to arrange, because sharedfs cannot:
+
+- **An access point is not an authorization boundary between tenants.** Every mount uses the CSI node plugin's identity, so AWS cannot tell which Pod asked. The gate is who may create a PersistentVolume with a given handle, and the integrity of the node. For tenants that do not trust each other use one file system each, dedicated nodes, and mount-target security groups that accept port 2049 only from that tenant's nodes.
+- **The backing bucket is a second front door.** Anyone with IAM access to it bypasses grants, read-only classes, access-point roots and revocation. Keep workload roles away from it.
+- **Pods need not use the kernel mount.** Refuse anonymous clients and clients without an access point in the file system policy, keep Pods from the node's credentials (IMDS), and deny Pod egress to port 2049. An inline `nfs:` volume, which Pod Security `baseline` allows, mounts from the node, so refuse it by policy too.
+- **Other PersistentVolumes of the file system are not checked.** An unreserved static volume of it could be bound by any namespace.
+- **Versioning is required**, so deleted files may remain as versions: sharedfs does not claim erasure.
+
 ## What it does not do
 
 - **It is not isolation against privileged workloads.** The boundary is the mount. A pod that is privileged, uses `hostPath`, or can create PersistentVolumes can reach the whole file system without sharedfs. Run tenant namespaces at Pod Security `baseline` or stricter.
@@ -106,12 +132,12 @@ Then start the controller with `--quota-namespace=sharedfs-quota --quota-image=r
 - **No quotas on Lustre 2.12, or on directories sharedfs did not create.** Capacity and inodes are then shared by every directory of the file system.
 - **Replicas share a directory.** Every replica of a StatefulSet gets its own claim, but all of them mount the same directory. Use `subPathExpr` with the pod name for a directory per replica.
 - **Kueue does not see Pending claims.** A Job whose claim is NotGranted is still admitted and holds its quota; use `waitForPodsReady`. If Kueue manages plain pods, exclude the controller namespace, or preparer pods wait on a scheduling gate.
-- **Only FSx for Lustre can mount a directory.** FSx for OpenZFS volumes with `ResourceType: filesystem` are supported for `path: "/"` only, because the driver rejects other paths, and so without `provision`. EFS is not supported: its driver mounts from `volumeHandle`.
+- **Only FSx for Lustre mounts and creates directories by itself.** FSx for OpenZFS volumes with `ResourceType: filesystem` are supported for `path: "/"` only, because the driver rejects other paths, and so without `provision`. S3 Files is supported through access points an admin makes (above). EFS is not supported yet.
 - **Same file system, different names.** Shares are compared by the source's driver and mount attributes, with DNS names compared case-insensitively. Two source PersistentVolumes that reach one file system by an IP address and a DNS name are taken as different file systems.
 
 ## Install
 
-Each share names an existing static PersistentVolume of the file system. It must be bound, or reserved with `claimRef` for a claim in a namespace only admins use. Otherwise any namespace could bind it directly and mount the whole file system, and the share reports `SourceUnreserved`. sharedfs checks only that `claimRef` is set.
+An FSx share names an existing static PersistentVolume of the file system. It must be bound, or reserved with `claimRef` for a claim in a namespace only admins use. Otherwise any namespace could bind it directly and mount the whole file system, and the share reports `SourceUnreserved`. sharedfs checks only that `claimRef` is set.
 
 ```yaml
 apiVersion: v1
@@ -156,11 +182,11 @@ The controller needs no cloud credentials. Its permissions are:
 | FilesystemShareDirectories | read, create, patch, status, finalizers |
 | Events | create, patch |
 
-ValidatingAdmissionPolicies (`config/policy`, one per kind) bound what the controller's service account can do with those permissions, so a compromised controller cannot turn them into node access. It may create only CSI volumes of the supported drivers named `sfs-*`, with a sharedfs handle, reserved for a claim by UID; create only its internal claims; delete only its own volumes and claims bound to them; and run only its preparer and quota pods. Those must come from the repositories in the `sharedfs-guard` ConfigMap, by digest, with only `CHOWN` (preparer) or only `SYS_ADMIN` (quota), running the controller's binary with no command, hooks, probes or environment, never restarted and with a deadline, without privilege, host namespaces or a token, with RuntimeDefault seccomp, and mounting only their own internal claim. Set the repositories in `config/policy/controller_guard.yaml` before deploying. The controller cannot change them: its only ConfigMap permission is on `sharedfs-project-ids`, which the install creates. A volume the controller creates can still point at any directory of a supported file system, so the controller remains part of the trusted base for file-system access. `config/quota` adds a policy that lets nobody but the controller run pods in `sharedfs-quota` or exec into them.
+ValidatingAdmissionPolicies (`config/policy`, one per kind) bound what the controller's service account can do with those permissions, so a compromised controller cannot turn them into node access. It may create only CSI volumes of the supported drivers named `sfs-*`, with a sharedfs handle (S3 Files: an access point of a listed file system, marked as provisioned by sharedfs), reserved for a claim by UID; create only its internal claims; delete only its own volumes and claims bound to them; and run only its preparer and quota pods. Those must come from the repositories in the `sharedfs-guard` ConfigMap, by digest, with only `CHOWN` (preparer) or only `SYS_ADMIN` (quota), running the controller's binary with no command, hooks, probes or environment, never restarted and with a deadline, without privilege, host namespaces or a token, with RuntimeDefault seccomp, and mounting only their own internal claim. Set the repositories in `config/policy/controller_guard.yaml` before deploying. The controller cannot change them: its only ConfigMap permission is on `sharedfs-project-ids`, which the install creates. A volume the controller creates can still point at any directory of a supported file system, so the controller remains part of the trusted base for file-system access. `config/quota` adds a policy that lets nobody but the controller run pods in `sharedfs-quota` or exec into them.
 
 Grants select namespaces by label, so tenants must not be able to set those labels. [config/samples/namespace-label-guard.yaml](config/samples/namespace-label-guard.yaml) is a policy to adapt: it lets only an admin group set labels under a prefix, and the Pod Security labels.
 
-The `sharedfs-share-viewer` ClusterRole lets its holders list shares. A share's status shows the file system's DNS name, mount name and ID, so bind it only to users who may see those.
+The `sharedfs-share-viewer` ClusterRole lets its holders list shares. A share's status shows the file system's DNS name, mount name and ID (or access point IDs), so bind it only to users who may see those.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -210,6 +236,7 @@ sfd-7e214b5fd4eeff6523a4d8b5   checkpoints   team-a      checkpoints/team-a   Tr
 | Object | Condition | Reasons |
 |---|---|---|
 | FilesystemShare | `Ready` | `Resolved`; `SourceNotFound`, `SourceNotCSI`, `UnsupportedDriver`, `SourceIsGenerated`, `InvalidSource`, `SourceUnreserved`, `SourceChanged`, `InvalidPath`, `SubPathUnsupported`, `InvalidGrant`, `DriverNotInstalled`, `UnsafeDriverPolicy`, `OverlappingShare`, `StorageClassTaken`, `VolumesRemaining` |
+| FilesystemShare | `AccessPointVerified` | `Unverified` (shares with `spec.source`) |
 | FilesystemShareDirectory | `Prepared` | `DirectoryCreated`, `DirectoryExists`; `Preparing`, `PreparerNotCreated`, `PreparerTimedOut`, `InsecureParent`, `NotADirectory`, `PermissionDenied`, `PreparationFailed` |
 | FilesystemShareDirectory | `QuotaApplied` | `QuotaApplied`; `QuotaPending`, `QuotaNotConfigured`, `DirectoryNotTagged`, `ProjectInUse`, `QuotaFailed`, `PreparerNotCreated`, `PreparerTimedOut` |
 | PersistentVolumeClaim | events | `Provisioned`; `NotGranted`, `UnsupportedClaim`, `ShareNotReady`, `NamespaceRecreated`, `DirectoryNotReady`, `Revoking`, `RevocationHeld`, `Revoked` |

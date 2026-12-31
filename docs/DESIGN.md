@@ -43,6 +43,12 @@ On EKS 1.35 with the FSx CSI drivers named below, FSx for Lustre file systems of
 | M26 | With root squash on and only one node exempt, a root process in a tenant pod on another node cannot list a 2770 directory of another owner, change a project ID, chown or write; preparer and quota pods on the exempt node work, and the quota e2e passes with the tenant on the squashed node | probe pod; `test/e2e-eks/quota.sh` with `TENANT_NODE` |
 | M27 | 100 pods on one node, each with its own sharedfs volume, are all Running 35 s after they are created and all read their mount; the node's memory grows by 544 MiB, pods included; transient FailedMount events (11) resolve by themselves; deleting the pods reclaims every volume in 51 s | `test/e2e-eks/density.sh` |
 | M28 | A pod with `CAP_DAC_READ_SEARCH` opens, by handle, a file outside the directory it mounts | probe pod on a directory mount |
+| M29 | S3 Files through access points (EFS CSI driver 4.0.1, EKS 1.37, amd64): a volume with `volumeHandle: s3files:<fs>::<ap>` and no attributes mounts; a second access point on the same root with the `ro` mount option reads what the first wrote and refuses writes | plain PersistentVolumes shaped like the rendered ones |
+| M30 | From such a mount, `..` at the root and symlinks written to point outside stay in the Pod's own file system | pods on two access points |
+| M31 | Volumes with one `volumeHandle` work in two Pods on one node, and as two PersistentVolumes in one Pod; removing one Pod leaves the other's mount working. Across nodes: not yet measured | pods |
+| M32 | The access point's POSIX user decides ownership: root, another UID and `fsGroup` all write as 1000:1000, and root cannot `chown`. `ClientRootAccess` was not granted and was not needed | pods as uid 0, 4242, and 4242 with fsGroup 5555 |
+| M33 | An access point whose root does not exist and has no creation permissions fails to mount (`access denied by server`); one with creation permissions creates the root on first mount | pods |
+| M34 | A Pod without a volume (EKS Auto Mode) cannot reach IMDS and gets 403 from the backing bucket, but can open TCP 2049 on a mount target: the NetworkPolicy and file system policy preconditions are needed. A userspace NFS client was not tried | probe pod |
 
 ## API
 
@@ -53,6 +59,7 @@ Group `sharedfs.io`, version `v1alpha1`.
 | Field | Meaning |
 |---|---|
 | `spec.persistentVolumeRef` | The existing PersistentVolume of the file system. It must be bound or reserved |
+| `spec.source` | Instead of it: a file system mounted through access points that exist (`s3Files`). Fixed path, nothing provisioned |
 | `spec.path` | `"/"`, or relative segments of `[A-Za-z0-9._-]` (not starting with `.` or `-`), or `{namespace}` as a whole segment. At most 32 segments of 255 bytes, 1024 bytes in all |
 | `spec.grants[]` | `{namespaceSelector, access}`. A claim needs one grant that selects its namespace and allows the access of its class. Selectors must not be empty |
 | `spec.provision` | Optional `{uid, gid, mode, quota}`: create the directory on first use, and limit it with a project quota (`quota: {storage, inodes}`, the only part that may change) |
@@ -63,6 +70,8 @@ Group `sharedfs.io`, version `v1alpha1`.
 Everything but the grants and the quota limits is immutable (CEL), so a share's path and source reference never change under the volumes it has provisioned. To change a path, create another share. `provision` requires a path other than `"/"`.
 
 **FilesystemShareDirectory** (cluster-scoped, created by the controller) records one directory of a share: which share (name and UID), which namespace and namespace UID, which expanded path, its project ID for a share with a quota, and, with `provision`, whether it is Prepared and whether its limit holds. Its spec is immutable, except that a project ID can be set once. An admin deletes it to let a recreated namespace take the directory.
+
+**Backends** (`internal/backend`) are what differs between kinds of source: the attributes read, how a file system is identified, its capabilities and its CSI volume source. A `mounted` source (the FSx drivers) comes from a PersistentVolume and mounts from `volumeAttributes`, with a handle that only identifies the volume. An access-point source comes from `spec.source`; its driver mounts from `volumeHandle` (`s3files:<file system>::<access point>`, aws-efs-csi-driver `pkg/driver/node.go`), so volumes of one share and access have the same handle. Two such volumes work on one node and in one Pod (M31); across nodes is not yet measured.
 
 The path rules are implemented twice, in CEL for admission and in Go (`internal/sharepath`) for the controller and the preparer. One list of examples (`ValidExamples` and `InvalidExamples` in `internal/sharepath/examples.go`) is run against both.
 
@@ -86,7 +95,7 @@ Each field has one writer. The PV controller does the binding: a provisioned vol
 | One share is one path | one share with many paths and per-grant paths | Grants never compose across paths; the list of shares is the catalogue |
 | Two classes per share, always created | classes only for the access levels granted | A claim of a share that is not Ready, or of an access no grant allows, is told why (`ShareNotReady`, `NotGranted`) instead of waiting on a class that does not exist |
 | Class parameters name the share and its UID; the class must be controlled by the share | trust the parameters | Anyone who can create StorageClasses could otherwise point a class with this provisioner name at a share |
-| PV name `sfs-<claim UID>`, handle `sharedfs:<claim UID>` | the source handle | Names are deterministic, so a retry finds the volume it created. A handle that is not a file system ID cannot be mistaken for one by any controller of the driver |
+| PV name `sfs-<claim UID>`, handle `sharedfs:<claim UID>` | the source handle | Names are deterministic, so a retry finds the volume it created. A handle that is not a file system ID cannot be mistaken for one by any controller of the driver. S3 Files handles do name the file system and access point, so there the `provisioned-by` annotation alone says whose the volume is, and the guard requires it |
 | PV `reclaimPolicy: Delete`, annotated `provisioned-by` sharedfs | `Retain` | Released volumes are removed by sharedfs alone (M17); the file system is never asked for anything |
 | PV access modes: `ReadWriteMany` first, then the claim's | the claim's modes | kubelet passes the first mode to the driver, which refuses `ReadOnlyMany` (M2); the PV controller requires the PV to include every mode the claim asks for |
 | No `fsType` on provisioned volumes | copy it from the source | With `ReadWriteOnceWithFSType` (M8), a claim asking for RWO plus an fsType would let kubelet chown the shared tree for a pod's `fsGroup` |

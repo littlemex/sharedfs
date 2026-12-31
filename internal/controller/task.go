@@ -277,13 +277,12 @@ func (t *task) source(ctx context.Context, dir *sharedfsv1alpha1.FilesystemShare
 	if err := t.Get(ctx, types.NamespacedName{Name: dir.Spec.ShareRef.Name}, &share); err != nil {
 		return nil, err
 	}
-	var pv corev1.PersistentVolume
-	if err := t.Get(ctx, types.NamespacedName{Name: share.Spec.PersistentVolumeRef.Name}, &pv); err != nil {
-		return nil, err
+	src, bad, err := shareSource(ctx, t.Client, &share)
+	if bad != nil && bad.Reason == sharedfsv1alpha1.ReasonSourceNotFound {
+		return nil, apierrors.NewNotFound(corev1.Resource("persistentvolumes"), share.Spec.PersistentVolumeRef.Name)
 	}
-	src, err := volume.ResolveFor(&share, &pv)
-	if err != nil {
-		return nil, nil
+	if err != nil || bad != nil || checkResolved(&share, src) != nil {
+		return nil, err
 	}
 	return src, nil
 }
