@@ -97,6 +97,9 @@ func main() {
 		"On a file system where any share has a quota, refuse read-write claims of every share "+
 			"from namespaces that do not enforce Pod Security restricted; "+
 			"turn off only where root squash keeps pods from writing as root.")
+	var requireVerified bool
+	flag.BoolVar(&requireVerified, "require-verified-access-points", false,
+		"Hold claims on access points a share names until the access-point controller has checked them. Set where it runs.")
 	flag.IntVar(&quotaMaxPods, "quota-max-pods", 10, "Most quota pods running at once.")
 	flag.StringVar(&quotaNamespace, "quota-namespace", "",
 		"Namespace of quota pods, which need CAP_SYS_ADMIN; empty turns directory quotas off.")
@@ -252,11 +255,12 @@ func main() {
 		},
 		"provisioner": &controller.ProvisionerReconciler{
 			Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Recorder: recorder,
-			RevocationGracePeriod:   revocationGracePeriod,
-			RevocationLimiter:       rate.NewLimiter(rate.Limit(revocationsPerMinute/60), max(int(revocationsPerMinute), 1)),
-			MaxConcurrentReconciles: concurrency,
-			ProjectIDs:              projectIDs,
-			QuotaRequiresRestricted: quotaRequiresRestricted,
+			RevocationGracePeriod:       revocationGracePeriod,
+			RevocationLimiter:           rate.NewLimiter(rate.Limit(revocationsPerMinute/60), max(int(revocationsPerMinute), 1)),
+			MaxConcurrentReconciles:     concurrency,
+			ProjectIDs:                  projectIDs,
+			QuotaRequiresRestricted:     quotaRequiresRestricted,
+			RequireVerifiedAccessPoints: requireVerified,
 		},
 		"directory": &controller.DirectoryReconciler{Client: mgr.GetClient(), Preparer: preparer},
 		"reclaim":   &controller.ReclaimReconciler{Client: mgr.GetClient()},

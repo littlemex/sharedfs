@@ -91,6 +91,10 @@ func (r *ShareReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		}
 		if mismatch != "" {
 			reason, msg = sharedfsv1alpha1.ReasonAccessPointMismatch, mismatch
+			if n := share.Status.Volumes; n > 0 {
+				// Nothing takes a mounted directory back.
+				msg += fmt.Sprintf("; %d volume(s) already made may mount it: delete their claims", n)
+			}
 		}
 	}
 	// The classes exist whatever the verdict, so a claim of a share that is not Ready is told

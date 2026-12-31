@@ -56,6 +56,10 @@ type ProvisionerReconciler struct {
 	// QuotaRequiresRestricted refuses read-write claims of shares with a quota from namespaces
 	// that do not enforce Pod Security restricted.
 	QuotaRequiresRestricted bool
+	// RequireVerifiedAccessPoints holds a claim on an access point an admin named until the
+	// access-point controller has found it to be as the share says. For installations that run it:
+	// a volume made before the check stays when the access point turns out to be rooted elsewhere.
+	RequireVerifiedAccessPoints bool
 	// MaxConcurrentReconciles is how many claims are handled at once.
 	MaxConcurrentReconciles int
 }
@@ -182,6 +186,24 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 	if res, blocked, err := r.directory(ctx, pvc, share, &ns, tmpl, expanded); err != nil || blocked {
 		return res, err
 	}
+	if r.RequireVerifiedAccessPoints && !src.Backend.Capabilities().AccessPoints &&
+		share.Spec.Source != nil && share.Spec.Source.S3Files != nil {
+		ap, err := accessPointRequest(ctx, r.Client, share, "", share.Spec.Path, access)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(ap), ap); err != nil {
+			return ctrl.Result{RequeueAfter: time.Second}, client.IgnoreNotFound(err)
+		}
+		listed := share.Spec.Source.S3Files.AccessPoints.ReadWrite
+		if access == sharedfsv1alpha1.AccessReadOnly {
+			listed = share.Spec.Source.S3Files.AccessPoints.ReadOnly
+		}
+		cond := meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady)
+		if cond == nil || cond.Status != metav1.ConditionTrue || !ap.DeletionTimestamp.IsZero() || ap.Status.AccessPointID != listed {
+			return r.pending(pvc, sharedfsv1alpha1.EventDirectoryNotReady, waitingFor(share.Spec.Path, ap))
+		}
+	}
 	if src.Backend.Capabilities().AccessPoints {
 		nsName := ""
 		if tmpl.PerNamespace() {
@@ -198,13 +220,7 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 		cond := meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady)
 		if cond == nil || cond.Status != metav1.ConditionTrue || ap.Status.AccessPointID == "" || !ap.DeletionTimestamp.IsZero() ||
 			ap.Status.FileSystemID != share.Spec.Source.S3Files.FileSystemID {
-			reason := sharedfsv1alpha1.ReasonAccessPointPending
-			if cond != nil {
-				reason = cond.Reason
-			}
-			// Only the reason: the message is the admin's.
-			return r.pending(pvc, sharedfsv1alpha1.EventDirectoryNotReady, fmt.Sprintf(
-				"the access point of %s (%s) is not ready: %s", expanded, ap.Name, reason))
+			return r.pending(pvc, sharedfsv1alpha1.EventDirectoryNotReady, waitingFor(expanded, ap))
 		}
 		src.VolumeAttributes = backend.WithAccessPoint(src.VolumeAttributes, access, ap.Status.AccessPointID)
 	}
@@ -332,6 +348,18 @@ func (r *ProvisionerReconciler) directory(ctx context.Context, pvc *corev1.Persi
 		}
 	}
 	return ctrl.Result{}, false, nil
+}
+
+// waitingFor says why a claim waits for an access point. Only the reason: the message of the
+// request's condition is the admin's.
+func waitingFor(path string, ap *sharedfsv1alpha1.FilesystemShareAccessPoint) string {
+	reason := sharedfsv1alpha1.ReasonAccessPointPending
+	if c := meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady); c != nil {
+		reason = c.Reason
+	} else if !ap.CreationTimestamp.IsZero() && time.Since(ap.CreationTimestamp.Time) > time.Minute {
+		reason += " (is the access-point controller installed?)"
+	}
+	return fmt.Sprintf("the access point of %s (%s) is not ready: %s", path, ap.Name, reason)
 }
 
 // unsupported names a claim field sharedfs cannot honour. The PV controller leaves selectors to
