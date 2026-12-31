@@ -4,6 +4,7 @@
 resources:
 - bases/sharedfs.io_filesystemshares.yaml
 - bases/sharedfs.io_filesystemsharedirectories.yaml
+- bases/sharedfs.io_filesystemshareaccesspoints.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

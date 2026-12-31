@@ -25,6 +25,7 @@ import (
 	"golang.org/x/time/rate"
 
 	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
+	"github.com/littlemex/sharedfs/internal/backend"
 	"github.com/littlemex/sharedfs/internal/metrics"
 	"github.com/littlemex/sharedfs/internal/sharepath"
 	"github.com/littlemex/sharedfs/internal/volume"
@@ -55,6 +56,10 @@ type ProvisionerReconciler struct {
 	// QuotaRequiresRestricted refuses read-write claims of shares with a quota from namespaces
 	// that do not enforce Pod Security restricted.
 	QuotaRequiresRestricted bool
+	// RequireVerifiedAccessPoints holds a claim on an access point an admin named until the
+	// access-point controller has found it to be as the share says. For installations that run it:
+	// a volume made before the check stays when the access point turns out to be rooted elsewhere.
+	RequireVerifiedAccessPoints bool
 	// MaxConcurrentReconciles is how many claims are handled at once.
 	MaxConcurrentReconciles int
 }
@@ -181,6 +186,44 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 	if res, blocked, err := r.directory(ctx, pvc, share, &ns, tmpl, expanded); err != nil || blocked {
 		return res, err
 	}
+	if r.RequireVerifiedAccessPoints && !src.Backend.Capabilities().AccessPoints &&
+		share.Spec.Source != nil && share.Spec.Source.S3Files != nil {
+		ap, err := accessPointRequest(ctx, r.Client, share, "", share.Spec.Path, access)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(ap), ap); err != nil {
+			return ctrl.Result{RequeueAfter: time.Second}, client.IgnoreNotFound(err)
+		}
+		listed := share.Spec.Source.S3Files.AccessPoints.ReadWrite
+		if access == sharedfsv1alpha1.AccessReadOnly {
+			listed = share.Spec.Source.S3Files.AccessPoints.ReadOnly
+		}
+		cond := meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady)
+		if cond == nil || cond.Status != metav1.ConditionTrue || !ap.DeletionTimestamp.IsZero() || ap.Status.AccessPointID != listed {
+			return r.pending(pvc, sharedfsv1alpha1.EventDirectoryNotReady, waitingFor(share.Spec.Path, ap))
+		}
+	}
+	if src.Backend.Capabilities().AccessPoints {
+		nsName := ""
+		if tmpl.PerNamespace() {
+			nsName = ns.Name
+		}
+		ap, err := accessPointRequest(ctx, r.Client, share, nsName, expanded, access)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		// Live: a volume made from a stale view could name an access point that is being deleted.
+		if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(ap), ap); err != nil {
+			return ctrl.Result{RequeueAfter: time.Second}, client.IgnoreNotFound(err)
+		}
+		cond := meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady)
+		if cond == nil || cond.Status != metav1.ConditionTrue || ap.Status.AccessPointID == "" || !ap.DeletionTimestamp.IsZero() ||
+			ap.Status.FileSystemID != share.Spec.Source.S3Files.FileSystemID {
+			return r.pending(pvc, sharedfsv1alpha1.EventDirectoryNotReady, waitingFor(expanded, ap))
+		}
+		src.VolumeAttributes = backend.WithAccessPoint(src.VolumeAttributes, access, ap.Status.AccessPointID)
+	}
 
 	pv := volume.PV(volume.Claim{
 		PVC: pvc, Share: share, Source: src, Access: access,
@@ -219,7 +262,10 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 func (r *ProvisionerReconciler) directory(ctx context.Context, pvc *corev1.PersistentVolumeClaim, share *sharedfsv1alpha1.FilesystemShare,
 	ns *corev1.Namespace, tmpl sharepath.Template, expanded string) (ctrl.Result, bool, error) {
 	perNamespace := tmpl.PerNamespace()
-	if !perNamespace && share.Spec.Provision == nil {
+	// A preparer pod creates directories of a source PersistentVolume; with spec.source the access
+	// point does, and the record only pins the namespace.
+	prepare := share.Spec.Provision != nil && share.Spec.Source == nil
+	if !perNamespace && !prepare {
 		return ctrl.Result{}, false, nil
 	}
 	nsName, nsUID := "", types.UID("")
@@ -262,7 +308,7 @@ func (r *ProvisionerReconciler) directory(ctx context.Context, pvc *corev1.Persi
 			}
 			return ctrl.Result{}, true, err
 		}
-		if share.Spec.Provision == nil {
+		if !prepare {
 			return ctrl.Result{}, false, nil
 		}
 		res, err := r.pending(pvc, sharedfsv1alpha1.EventDirectoryNotReady, fmt.Sprintf("preparing directory %s (%s)", expanded, name))
@@ -277,7 +323,7 @@ func (r *ProvisionerReconciler) directory(ctx context.Context, pvc *corev1.Persi
 				"if this namespace should own it, an admin deletes FilesystemShareDirectory %s", expanded, name))
 		return res, true, err
 	}
-	if share.Spec.Provision == nil {
+	if !prepare {
 		return ctrl.Result{}, false, nil
 	}
 	if c := meta.FindStatusCondition(dir.Status.Conditions, sharedfsv1alpha1.ConditionPrepared); c == nil || c.Status != metav1.ConditionTrue {
@@ -302,6 +348,18 @@ func (r *ProvisionerReconciler) directory(ctx context.Context, pvc *corev1.Persi
 		}
 	}
 	return ctrl.Result{}, false, nil
+}
+
+// waitingFor says why a claim waits for an access point. Only the reason: the message of the
+// request's condition is the admin's.
+func waitingFor(path string, ap *sharedfsv1alpha1.FilesystemShareAccessPoint) string {
+	reason := sharedfsv1alpha1.ReasonAccessPointPending
+	if c := meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady); c != nil {
+		reason = c.Reason
+	} else if !ap.CreationTimestamp.IsZero() && time.Since(ap.CreationTimestamp.Time) > time.Minute {
+		reason += " (is the access-point controller installed?)"
+	}
+	return fmt.Sprintf("the access point of %s (%s) is not ready: %s", path, ap.Name, reason)
 }
 
 // unsupported names a claim field sharedfs cannot honour. The PV controller leaves selectors to
@@ -456,6 +514,8 @@ func (r *ProvisionerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&sharedfsv1alpha1.FilesystemShare{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfShare),
 			builder.WithPredicates(shareChanged)).
 		Watches(&sharedfsv1alpha1.FilesystemShareDirectory{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfDirectory)).
+		Watches(&sharedfsv1alpha1.FilesystemShareAccessPoint{}, handler.EnqueueRequestsFromMapFunc(r.claimsOfAccessPoint),
+			builder.WithPredicates(accessPointChanged)).
 		Watches(&corev1.PersistentVolume{}, handler.EnqueueRequestsFromMapFunc(claimOfPV)).
 		WithOptions(controller.Options{MaxConcurrentReconciles: max(r.MaxConcurrentReconciles, 1)}).
 		Named("provisioner").
@@ -491,6 +551,15 @@ func (r *ProvisionerReconciler) claimsOfDirectory(ctx context.Context, o client.
 		return nil
 	}
 	return r.claimsOfClasses(ctx, ClassNames(&share), dir.Spec.Namespace)
+}
+
+func (r *ProvisionerReconciler) claimsOfAccessPoint(ctx context.Context, o client.Object) []reconcile.Request {
+	ap := o.(*sharedfsv1alpha1.FilesystemShareAccessPoint)
+	var share sharedfsv1alpha1.FilesystemShare
+	if err := r.Get(ctx, types.NamespacedName{Name: ap.Spec.ShareRef.Name}, &share); err != nil {
+		return nil
+	}
+	return r.claimsOfClasses(ctx, ClassNames(&share), ap.Spec.Namespace)
 }
 
 func (r *ProvisionerReconciler) claimsOfClasses(ctx context.Context, names sharedfsv1alpha1.StorageClassNames, namespace string) []reconcile.Request {

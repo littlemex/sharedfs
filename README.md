@@ -97,7 +97,7 @@ Then start the controller with `--quota-namespace=sharedfs-quota --quota-image=r
 
 ## S3 Files through access points (experimental)
 
-The mounts have been tried on a real cluster with volumes like the ones sharedfs renders (docs/DESIGN.md M29 to M34); the controller itself has not yet run against real S3 Files. A share can name an S3 Files file system and access points that exist, instead of a PersistentVolume:
+The mounts have been tried on a real cluster with volumes like the ones sharedfs renders (docs/DESIGN.md M29 to M34); the controller itself has not yet run against real S3 Files. A share can name an S3 Files file system instead of a PersistentVolume, with access points that exist:
 
 ```yaml
 spec:
@@ -111,7 +111,19 @@ spec:
   grants: [...]
 ```
 
-The volumes are mounted by the EFS CSI driver (`efs.csi.aws.com`, v3.0.0 or later). A volume mounts whatever its access point is rooted at. The path is fixed (no `{namespace}`) and nothing is provisioned: no preparer, no quota. A claim whose access has no access point stays Pending; a read-only claim is never given the read-write one. sharedfs has no AWS credentials and does not look at the access points: `path` is your statement of their root, used to detect overlapping shares, and the share shows `AccessPointVerified: False`. With the guard policy (`config/policy`), list the file system in `accessPointFileSystems` of the `sharedfs-guard` ConfigMap.
+The volumes are mounted by the EFS CSI driver (`efs.csi.aws.com`, v3.0.0 or later). A volume mounts whatever its access point is rooted at. With `accessPoints`, the path is fixed (no `{namespace}`) and nothing is provisioned: no preparer, no quota. A claim whose access has no access point stays Pending; a read-only claim is never given the read-write one. The core has no AWS credentials: `path` is your statement of their root, used to detect overlapping shares, and the share shows `AccessPointVerified: False` until the access-point controller (below) has looked at them; if it finds one is not as the share says, the share is not Ready (`AccessPointMismatch`). With the guard policy (`config/policy`), list the file system in `accessPointFileSystems` of the `sharedfs-guard` ConfigMap.
+
+### The access-point controller (optional)
+
+Leave `accessPoints` out and install `config/access-points`; it makes one access point for each path and access, so `{namespace}` paths work:
+
+```yaml
+  source: {s3Files: {fileSystemId: fs-0123456789abcdef0}}
+  path: "scratch/{namespace}"
+  provision: {uid: 1000, gid: 1000, mode: "2770"}   # uid above 0; no quota
+```
+
+It is a deployment of its own and the only part with AWS credentials; it cannot change PersistentVolumes. It acts only on the file systems in `--file-systems`, and takes everything about an access point (file system, root, user, creation mode) from the FilesystemShare: the core's request only names the path and access. `provision` is required: the access point acts as `uid:gid` and creates a missing root with `mode`. Each access point is a `FilesystemShareAccessPoint` object; the access point is deleted after its share, once no PersistentVolume names it. Deleting an access point deletes no data. Access points of namespaces that are gone stay until the share goes, and count against the file system's limit. A listed access point that acts as root (uid 0), or enforces no user, is a mismatch. It runs in the namespace `sharedfs-access-points`. Run the core with `--require-verified-access-points` as well, so that no volume is made from a listed access point before it has been checked; without the flag a claim is served at once, and a volume made before a mismatch was found stays until its claim is deleted. Each namespace takes two access points, and a file system holds a limited number.
 
 What you have to arrange, because sharedfs cannot:
 
@@ -178,6 +190,7 @@ The controller needs no cloud credentials. Its permissions are:
 | ConfigMaps | read and update `sharedfs-project-ids` only |
 | StorageClasses | read, create |
 | Namespaces, CSIDrivers | read |
+| FilesystemShareAccessPoints | read, create (never their status) |
 | FilesystemShares | read, patch, status, finalizers |
 | FilesystemShareDirectories | read, create, patch, status, finalizers |
 | Events | create, patch |
@@ -206,12 +219,14 @@ The `sharedfs-share-viewer` ClusterRole lets its holders list shares. A share's 
 | `--preparer-image` | the controller's own image, pinned to the digest it runs | Image of preparer pods, by digest; the controller refuses to start without one |
 | `--leader-elect` | `true` | Keep on: two active controllers would race on the same volumes |
 
-To remove sharedfs, delete the claims, then the shares, then the controller (`make undeploy`). Deleting the CRDs first deletes every share at once; deleting the controller first leaves the finalizers with no one to remove them.
+To remove sharedfs, delete the claims, then the shares, then, with the access-point controller, wait until `kubectl get fsap` shows nothing and remove `config/access-points`, then the controller (`make undeploy`). Deleting the CRDs first deletes every share at once; deleting the controller first leaves the finalizers with no one to remove them.
 
 ## Operations
 
 - **Versions.** Kubernetes 1.30 or later (ValidatingAdmissionPolicy is GA there); verified on EKS 1.35 with the FSx for Lustre CSI driver add-on. Run `test/e2e-eks/run.sh` (and `quota.sh` with quotas) before upgrading the driver add-on: sharedfs depends on how it joins `mountname`.
 - **Upgrades.** v1alpha1 has no conversion. Apply the CRDs first, then the controller and the quota image together (the controller passes flags the quota image must know). The controller can be replaced at any time: a standby takes over, and deadlines, records and project IDs are all stored in the API.
+- **An access point removed in AWS.** Its request reports `AccessPointMismatch`. Delete the request and the claims that used it; the next claim makes a new one.
+- **Restoring requests.** A request restored under a new UID gets a new access point and the old one stays in AWS: restore with UIDs preserved, or delete the leftovers (`Name` tag `sharedfs-<UID>`).
 - **Backup and restore.** Back up the FilesystemShares, FilesystemShareDirectories, the provisioned PersistentVolumes and the ConfigMap `sharedfs-project-ids` together, and restore with UIDs preserved where the tool allows. Records are named after the share's UID, so a share restored under a new UID starts with no records: its claims are held (`RevocationHeld`) instead of revoked, the namespace pinning of its directories is lost, and directories with a quota report `DirectoryNotTagged` until an admin tags them with their new project IDs. Namespaces restored under new UIDs report `NamespaceRecreated`. Keep `sharedfs-project-ids` at least as high as before, so no ID is handed out twice. Exclude these volumes from file-system backups of the PVC kind: every one of them is a directory of the same shared file system.
 - **A directory removed by hand.** A record stays Prepared, so mounts fail; delete the record, then create a new claim (records are made for Pending claims), and the directory is prepared again.
 - **Mutating webhooks** that inject sidecars or environment into pods must skip `sharedfs-system` and `sharedfs-quota`: the guard refuses task pods with anything added (`PreparerNotCreated`).
@@ -236,7 +251,8 @@ sfd-7e214b5fd4eeff6523a4d8b5   checkpoints   team-a      checkpoints/team-a   Tr
 | Object | Condition | Reasons |
 |---|---|---|
 | FilesystemShare | `Ready` | `Resolved`; `SourceNotFound`, `SourceNotCSI`, `UnsupportedDriver`, `SourceIsGenerated`, `InvalidSource`, `SourceUnreserved`, `SourceChanged`, `InvalidPath`, `SubPathUnsupported`, `InvalidGrant`, `DriverNotInstalled`, `UnsafeDriverPolicy`, `OverlappingShare`, `StorageClassTaken`, `VolumesRemaining` |
-| FilesystemShare | `AccessPointVerified` | `Unverified` (shares with `spec.source`) |
+| FilesystemShare | `AccessPointVerified` | `Verified`, `Unverified` (shares that list access points; not Ready with `AccessPointMismatch` if one is wrong) |
+| FilesystemShareAccessPoint | `Ready` | `Verified`; `AccessPointPending`, `AccessPointRefused`, `AccessPointMismatch`, `AccessPointFailed` |
 | FilesystemShareDirectory | `Prepared` | `DirectoryCreated`, `DirectoryExists`; `Preparing`, `PreparerNotCreated`, `PreparerTimedOut`, `InsecureParent`, `NotADirectory`, `PermissionDenied`, `PreparationFailed` |
 | FilesystemShareDirectory | `QuotaApplied` | `QuotaApplied`; `QuotaPending`, `QuotaNotConfigured`, `DirectoryNotTagged`, `ProjectInUse`, `QuotaFailed`, `PreparerNotCreated`, `PreparerTimedOut` |
 | PersistentVolumeClaim | events | `Provisioned`; `NotGranted`, `UnsupportedClaim`, `ShareNotReady`, `NamespaceRecreated`, `DirectoryNotReady`, `Revoking`, `RevocationHeld`, `Revoked` |

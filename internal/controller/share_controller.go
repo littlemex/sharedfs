@@ -81,6 +81,22 @@ func (r *ShareReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	verified := false
+	if s := share.Spec.Source; s != nil && s.S3Files != nil && reason == sharedfsv1alpha1.ReasonResolved {
+		var mismatch string
+		if s.S3Files.AccessPoints != (sharedfsv1alpha1.AccessPoints{}) {
+			if mismatch, verified, err = checkSuppliedAccessPoints(ctx, r.Client, &share); err != nil {
+				return ctrl.Result{}, err
+			}
+		}
+		if mismatch != "" {
+			reason, msg = sharedfsv1alpha1.ReasonAccessPointMismatch, mismatch
+			if n := share.Status.Volumes; n > 0 {
+				// Nothing takes a mounted directory back.
+				msg += fmt.Sprintf("; %d volume(s) already made may mount it: delete their claims", n)
+			}
+		}
+	}
 	// The classes exist whatever the verdict, so a claim of a share that is not Ready is told
 	// why (ShareNotReady) instead of waiting on a StorageClass that does not exist.
 	if taken, err := r.ensureClasses(ctx, &share); err != nil {
@@ -91,9 +107,14 @@ func (r *ShareReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 	}
 	setCondition(&share.Status.Conditions, share.Generation, sharedfsv1alpha1.ConditionReady,
 		reason == sharedfsv1alpha1.ReasonResolved, reason, msg)
-	if share.Spec.Source != nil {
-		setCondition(&share.Status.Conditions, share.Generation, sharedfsv1alpha1.ConditionAccessPointVerified, false,
-			sharedfsv1alpha1.ReasonUnverified, "the access points' file system and root are as the admin states them; overlap is judged by spec.path")
+	if s := share.Spec.Source; s != nil && s.S3Files != nil && s.S3Files.AccessPoints != (sharedfsv1alpha1.AccessPoints{}) {
+		if verified {
+			setCondition(&share.Status.Conditions, share.Generation, sharedfsv1alpha1.ConditionAccessPointVerified, true,
+				sharedfsv1alpha1.ReasonVerified, "the access-point controller found the access points as this share says")
+		} else {
+			setCondition(&share.Status.Conditions, share.Generation, sharedfsv1alpha1.ConditionAccessPointVerified, false,
+				sharedfsv1alpha1.ReasonUnverified, "the access points' file system and root are as the admin states them; overlap is judged by spec.path")
+		}
 	}
 	metrics.SetShareReady(share.Name, strconv.FormatBool(reason == sharedfsv1alpha1.ReasonResolved), reason)
 	return ctrl.Result{}, r.updateStatus(ctx, &share, before)
@@ -548,6 +569,7 @@ func (r *ShareReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// A share's change can change another share's overlap verdict.
 		Watches(&sharedfsv1alpha1.FilesystemShare{}, handler.EnqueueRequestsFromMapFunc(r.allShares),
 			builder.WithPredicates(shareChanged)).
+		Owns(&sharedfsv1alpha1.FilesystemShareAccessPoint{}, builder.MatchEveryOwner, builder.WithPredicates(accessPointChanged)).
 		Named("filesystemshare").
 		Complete(r)
 }

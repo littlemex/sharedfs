@@ -46,6 +46,8 @@ type Capabilities struct {
 	PerNamespace bool
 	// Provision: the directory can be created by a preparer pod, and limited by a quota.
 	Provision bool
+	// AccessPoints: each path and access needs an access point made before it can be mounted.
+	AccessPoints bool
 }
 
 // Lookup returns the backend of a CSI driver.

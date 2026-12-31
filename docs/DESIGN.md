@@ -59,7 +59,7 @@ Group `sharedfs.io`, version `v1alpha1`.
 | Field | Meaning |
 |---|---|
 | `spec.persistentVolumeRef` | The existing PersistentVolume of the file system. It must be bound or reserved |
-| `spec.source` | Instead of it: a file system mounted through access points that exist (`s3Files`). Fixed path, nothing provisioned |
+| `spec.source` | Instead of it: an S3 Files file system (`s3Files`), with access points that exist (fixed path, nothing provisioned) or made by the access-point controller |
 | `spec.path` | `"/"`, or relative segments of `[A-Za-z0-9._-]` (not starting with `.` or `-`), or `{namespace}` as a whole segment. At most 32 segments of 255 bytes, 1024 bytes in all |
 | `spec.grants[]` | `{namespaceSelector, access}`. A claim needs one grant that selects its namespace and allows the access of its class. Selectors must not be empty |
 | `spec.provision` | Optional `{uid, gid, mode, quota}`: create the directory on first use, and limit it with a project quota (`quota: {storage, inodes}`, the only part that may change) |
@@ -70,6 +70,8 @@ Group `sharedfs.io`, version `v1alpha1`.
 Everything but the grants and the quota limits is immutable (CEL), so a share's path and source reference never change under the volumes it has provisioned. To change a path, create another share. `provision` requires a path other than `"/"`.
 
 **FilesystemShareDirectory** (cluster-scoped, created by the controller) records one directory of a share: which share (name and UID), which namespace and namespace UID, which expanded path, its project ID for a share with a quota, and, with `provision`, whether it is Prepared and whether its limit holds. Its spec is immutable, except that a project ID can be set once. An admin deletes it to let a recreated namespace take the directory.
+
+**FilesystemShareAccessPoint** (cluster-scoped, spec created by the core, status written by the optional access-point controller) is one access point: share, namespace, expanded path and access. The request carries nothing that could widen the share: the controller reads the file system, root and user from the share, recomputes the path, and refuses a request that differs.
 
 **Backends** (`internal/backend`) are what differs between kinds of source: the attributes read, how a file system is identified, its capabilities and its CSI volume source. A `mounted` source (the FSx drivers) comes from a PersistentVolume and mounts from `volumeAttributes`, with a handle that only identifies the volume. An access-point source comes from `spec.source`; its driver mounts from `volumeHandle` (`s3files:<file system>::<access point>`, aws-efs-csi-driver `pkg/driver/node.go`), so volumes of one share and access have the same handle. Two such volumes work on one node and in one Pod (M31); across nodes is not yet measured.
 

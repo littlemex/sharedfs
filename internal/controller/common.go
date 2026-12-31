@@ -165,7 +165,7 @@ func grantFor(share *sharedfsv1alpha1.FilesystemShare, ns *corev1.Namespace, acc
 
 // grantsReadWrite reports whether any grant of the share allows ReadWrite.
 func grantsReadWrite(share *sharedfsv1alpha1.FilesystemShare) bool {
-	if s := share.Spec.Source; s != nil && s.S3Files != nil && s.S3Files.AccessPoints.ReadWrite == "" {
+	if s := share.Spec.Source; s != nil && s.S3Files != nil && s.S3Files.AccessPoints.ReadWrite == "" && s.S3Files.AccessPoints.ReadOnly != "" {
 		return false // nothing can be mounted read-write, whatever a grant says
 	}
 	for _, g := range share.Spec.Grants {

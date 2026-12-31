@@ -143,6 +143,9 @@ func FromSpec(spec *sharedfsv1alpha1.ShareSource) (*Source, error) {
 		return nil, &SourceError{sharedfsv1alpha1.ReasonInvalidSource, "spec.source names no file system"}
 	}
 	b := backend.S3Files()
+	if ap.AccessPoints.ReadWrite == "" && ap.AccessPoints.ReadOnly == "" {
+		b = backend.S3FilesManaged()
+	}
 	attrs, missing := b.Attributes(map[string]string{
 		backend.AttributeFileSystemID: ap.FileSystemID,
 		backend.AttributeReadWrite:    ap.AccessPoints.ReadWrite,
@@ -162,6 +165,9 @@ func Recorded(res *sharedfsv1alpha1.ResolvedSource) (*Source, bool) {
 	if res.Driver == backend.DriverEFS {
 		// Only spec.source records this driver: a source PersistentVolume of it never resolves.
 		b, ok = backend.S3Files(), true
+		if res.VolumeAttributes[backend.AttributeReadWrite] == "" && res.VolumeAttributes[backend.AttributeReadOnly] == "" {
+			b = backend.S3FilesManaged()
+		}
 	}
 	if !ok {
 		b = backend.Unknown()

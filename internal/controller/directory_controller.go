@@ -65,7 +65,7 @@ func (r *DirectoryReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	t := r.task(&dir)
-	if share.UID != dir.Spec.ShareRef.UID || share.Spec.Provision == nil ||
+	if share.UID != dir.Spec.ShareRef.UID || share.Spec.Provision == nil || share.Spec.Source != nil ||
 		meta.IsStatusConditionTrue(dir.Status.Conditions, sharedfsv1alpha1.ConditionPrepared) {
 		return ctrl.Result{}, t.cleanup(ctx)
 	}
