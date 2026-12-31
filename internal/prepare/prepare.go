@@ -98,12 +98,12 @@ func Run(req Request) Result {
 	if err != nil {
 		return fromErrno("opening the parent", err)
 	}
-	defer unix.Close(parent)
+	defer func() { _ = unix.Close(parent) }()
 	var pst unix.Stat_t
 	if err := unix.Fstat(parent, &pst); err != nil {
 		return fromErrno("checking the parent", err)
 	}
-	if pst.Uid != 0 || uint32(pst.Mode)&0o022 != 0 {
+	if pst.Uid != 0 || uint32(pst.Mode)&0o022 != 0 { //nolint:unconvert // Mode is 16 bits on darwin
 		return Result{Outcome: InsecureParent, Message: fmt.Sprintf(
 			"the parent directory must be owned by root and not writable by group or others (uid %d, mode %04o)", pst.Uid, uint32(pst.Mode)&permMask)}
 	}
@@ -129,7 +129,7 @@ func existing(parent int, name string) (Result, bool) {
 	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	switch {
 	case err == nil:
-		defer unix.Close(fd)
+		defer func() { _ = unix.Close(fd) }()
 		var st unix.Stat_t
 		if err := unix.Fstat(fd, &st); err != nil {
 			return fromErrno("checking the directory", err), true
@@ -162,7 +162,7 @@ func finish(parent int, tmp string, req Request, mode uint32) Result {
 	if err != nil {
 		return fromErrno("opening the new directory", err)
 	}
-	defer unix.Close(fd)
+	defer func() { _ = unix.Close(fd) }()
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return fromErrno("checking the new directory", err)
@@ -191,9 +191,9 @@ func finish(parent int, tmp string, req Request, mode uint32) Result {
 	if err := unix.Fstat(fd, &st); err != nil {
 		return fromErrno("checking the new directory", err)
 	}
-	if int(st.Uid) != req.UID || int(st.Gid) != req.GID || uint32(st.Mode)&permMask != mode {
+	if int(st.Uid) != req.UID || int(st.Gid) != req.GID || uint32(st.Mode)&permMask != mode { //nolint:unconvert // Mode is 16 bits on darwin
 		return observed(Failed, &st, fmt.Sprintf("after chown the directory is %d:%d %04o, wanted %d:%d %04o",
-			st.Uid, st.Gid, uint32(st.Mode)&permMask, req.UID, req.GID, mode))
+			st.Uid, st.Gid, uint32(st.Mode)&permMask, req.UID, req.GID, mode)) //nolint:unconvert // Mode is 16 bits on darwin
 	}
 	var projectID uint32
 	if req.ProjectID != 0 {
@@ -229,7 +229,7 @@ func tempName(name string) string {
 
 func observed(outcome string, st *unix.Stat_t, msg string) Result {
 	return Result{Outcome: outcome, Message: msg, UID: int64(st.Uid), GID: int64(st.Gid),
-		Mode: fmt.Sprintf("%04o", uint32(st.Mode)&permMask)}
+		Mode: fmt.Sprintf("%04o", uint32(st.Mode)&permMask)} //nolint:unconvert // Mode is 16 bits on darwin
 }
 
 // ParseMode parses an octal mode of permission bits and optionally setgid.

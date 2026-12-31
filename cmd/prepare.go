@@ -40,7 +40,8 @@ func prepareDirectory(args []string) int {
 	fs.StringVar(&req.Owner, "owner", "", "the record the directory is prepared for")
 	out := fs.String("report", terminationLog, "file the JSON result is written to")
 	var res prepare.Result
-	if err := fs.Parse(args); err != nil || req.Root == "" || req.Name == "" || req.GID < 0 || req.UID < 0 || req.Mode == "" {
+	if err := fs.Parse(args); err != nil || req.Root == "" || req.Name == "" ||
+		req.GID < 0 || req.UID < 0 || req.Mode == "" {
 		res = prepare.Result{Outcome: prepare.Failed, Message: fmt.Sprintf("bad arguments %q", args)}
 	} else {
 		req.ProjectID = uint32(*projectID)
@@ -113,7 +114,8 @@ func setQuota(args []string) int {
 // preparerConfig resolves where preparer pods run. The image defaults to the controller's own,
 // read from its pod and pinned to the digest it runs: a preparer never runs code other than the
 // controller's.
-func preparerConfig(ctx context.Context, c client.Reader, image, sa, nodeSelector, tolerations string) (controller.PreparerConfig, error) {
+func preparerConfig(ctx context.Context, c client.Reader, image, sa,
+	nodeSelector, tolerations string) (controller.PreparerConfig, error) {
 	cfg := controller.PreparerConfig{
 		Namespace:      os.Getenv("POD_NAMESPACE"),
 		Image:          image,
@@ -156,7 +158,7 @@ func preparerConfig(ctx context.Context, c client.Reader, image, sa, nodeSelecto
 	}
 	if nodeSelector != "" {
 		cfg.NodeSelector = map[string]string{}
-		for _, kv := range strings.Split(nodeSelector, ",") {
+		for kv := range strings.SplitSeq(nodeSelector, ",") {
 			k, v, ok := strings.Cut(kv, "=")
 			if !ok || k == "" {
 				return cfg, fmt.Errorf("--preparer-node-selector: %q is not key=value", kv)

@@ -113,6 +113,8 @@ type QuotaReconciler struct {
 // not touch any other, its guard's parameters included.
 // +kubebuilder:rbac:groups="",namespace=system,resources=configmaps,resourceNames=sharedfs-project-ids,verbs=get;update
 
+//
+//nolint:gocyclo // one refusal after another, in order
 func (r *QuotaReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var dir sharedfsv1alpha1.FilesystemShareDirectory
 	if err := r.Get(ctx, req.NamespacedName, &dir); err != nil {

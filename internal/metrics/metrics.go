@@ -8,18 +8,24 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 )
 
+// labelReason is the label that says why.
+const labelReason = "reason"
+
+// labelShare is the label that names the share.
+const labelShare = "share"
+
 var (
 	// ShareReady is 1 for the current Ready reason of each share and absent otherwise.
 	ShareReady = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "sharedfs_share_ready",
 		Help: "1 for each share's current Ready status and reason.",
-	}, []string{"share", "status", "reason"})
+	}, []string{labelShare, "status", labelReason})
 
 	// ClaimsPending counts reports on claims sharedfs does not provision, by event reason.
 	ClaimsPending = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sharedfs_claims_pending_total",
 		Help: "Reports on claims left Pending, by reason.",
-	}, []string{"reason"})
+	}, []string{labelReason})
 
 	// Provisioned counts volumes created for claims.
 	Provisioned = prometheus.NewCounter(prometheus.CounterOpts{
@@ -45,7 +51,7 @@ var (
 	TaskOutcomes = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "sharedfs_task_outcomes_total",
 		Help: "Preparer and quota pod results by task and reason.",
-	}, []string{"task", "reason"})
+	}, []string{"task", labelReason})
 
 	// QuotaUnrestricted is the number of granted namespaces not at Pod Security restricted, per
 	// read-write share of a file system that has quotas; claims there are refused, and claims
@@ -53,7 +59,7 @@ var (
 	QuotaUnrestricted = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "sharedfs_quota_unrestricted_namespaces",
 		Help: "Granted namespaces not at Pod Security restricted on file systems with quotas, per share.",
-	}, []string{"share"})
+	}, []string{labelShare})
 
 	// Reclaimed counts Released volumes deleted.
 	Reclaimed = prometheus.NewCounter(prometheus.CounterOpts{
@@ -69,12 +75,12 @@ func init() {
 
 // SetShareReady records a share's current Ready status and reason, replacing the earlier one.
 func SetShareReady(share, status, reason string) {
-	ShareReady.DeletePartialMatch(prometheus.Labels{"share": share})
+	ShareReady.DeletePartialMatch(prometheus.Labels{labelShare: share})
 	ShareReady.WithLabelValues(share, status, reason).Set(1)
 }
 
 // ForgetShare removes a deleted share's series.
 func ForgetShare(share string) {
-	ShareReady.DeletePartialMatch(prometheus.Labels{"share": share})
+	ShareReady.DeletePartialMatch(prometheus.Labels{labelShare: share})
 	QuotaUnrestricted.DeleteLabelValues(share)
 }

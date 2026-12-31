@@ -68,7 +68,7 @@ func Run(ctx context.Context, req Request) Result {
 			"opening the directory: %v (the quota pod runs as root with the share's group: the directory must be owned by root or give that group read and search)", err)}
 	}
 	id, inherit, err := prepare.ProjectOf(fd)
-	unix.Close(fd)
+	_ = unix.Close(fd)
 	if err != nil {
 		return Result{Outcome: Failed, Message: fmt.Sprintf("reading the project ID: %v", err)}
 	}
@@ -109,7 +109,7 @@ func Run(ctx context.Context, req Request) Result {
 
 // usedFiles parses the files in use from `lfs quota -p` output.
 func usedFiles(out string) (int64, bool) {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 9 || !strings.HasPrefix(f[0], "/") {
 			continue
@@ -123,7 +123,7 @@ func usedFiles(out string) (int64, bool) {
 // limits parses the block and inode hard limits from `lfs quota -p` output: the data line has
 // path, kbytes, quota, limit, grace, files, quota, limit, grace.
 func limits(out string) ([2]int64, bool) {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 9 || !strings.HasPrefix(f[0], "/") {
 			continue

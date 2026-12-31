@@ -84,6 +84,8 @@ func (r *ProvisionerReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 }
 
 // provision creates the PersistentVolume of a Pending claim, or records on the claim why not.
+//
+//nolint:gocyclo // one refusal after another, in order
 func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.PersistentVolumeClaim) (ctrl.Result, error) {
 	share, access, err := classOwner(ctx, r.Client, *pvc.Spec.StorageClassName)
 	if apierrors.IsNotFound(err) {
@@ -124,7 +126,7 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 		return r.pending(pvc, sharedfsv1alpha1.EventNotGranted, fmt.Sprintf(
 			"FilesystemShare %s grants namespace %s no %s access", share.Name, ns.Name, access))
 	}
-	if r.QuotaRequiresRestricted && access == sharedfsv1alpha1.AccessReadWrite && ns.Labels[podSecurityEnforce] != "restricted" {
+	if r.QuotaRequiresRestricted && access == sharedfsv1alpha1.AccessReadWrite && ns.Labels[podSecurityEnforce] != podSecurityRestricted {
 		// A root process can move its files to any project (measured), into a quota's directory
 		// or out of it, so where any share of the file system has a quota, every read-write writer
 		// must be unable to run as root.
@@ -405,7 +407,7 @@ func (r *ProvisionerReconciler) verdict(ctx context.Context, reader client.Reade
 	if string(share.UID) != pv.Labels[sharedfsv1alpha1.LabelShareUID] {
 		return verdict{hold: fmt.Sprintf("FilesystemShare %s was recreated after this volume was provisioned from it; delete the claim to move it to the new share", name)}, nil
 	}
-	if share.Annotations[sharedfsv1alpha1.AnnotationPauseRevocation] == "true" {
+	if share.Annotations[sharedfsv1alpha1.AnnotationPauseRevocation] == annotationOn {
 		return verdict{hold: fmt.Sprintf("FilesystemShare %s pauses revocation", name)}, nil
 	}
 	var ns corev1.Namespace

@@ -64,7 +64,11 @@ var shareChanged = predicate.Funcs{UpdateFunc: func(e event.UpdateEvent) bool {
 		a.Status.ObservedGeneration != b.Status.ObservedGeneration
 }}
 
-const podSecurityEnforce = "pod-security.kubernetes.io/enforce"
+const (
+	podSecurityEnforce    = "pod-security.kubernetes.io/enforce"
+	podSecurityRestricted = "restricted"
+	annotationOn          = "true" // the value that turns an opt-in annotation on
+)
 
 // quotaOnFilesystem reports whether some share on the file system identified by fs has a quota.
 // A root process can move its own files to any project (measured), so a quota on one share is

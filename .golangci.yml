@@ -53,6 +53,10 @@ linters:
           - dupl
           - lll
         path: internal/*
+      # Test data is meant to be read where it is used.
+      - linters:
+          - goconst
+        path: (_test\.go|internal/sharepath/examples\.go)$
     paths:
       - third_party$
       - builtin$
