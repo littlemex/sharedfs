@@ -95,6 +95,31 @@ docker build -f Dockerfile.quota -t registry.example.com/sharedfs-quota:dev . &&
 
 Then start the controller with `--quota-namespace=sharedfs-quota --quota-image=registry.example.com/sharedfs-quota@sha256:...`.
 
+## S3 Files through access points (experimental)
+
+**Not yet run on real AWS.** A share can name an S3 Files file system and access points that exist, instead of a PersistentVolume:
+
+```yaml
+spec:
+  source:
+    s3Files:
+      fileSystemId: fs-0123456789abcdef0
+      accessPoints:
+        readWrite: fsap-0123456789abcdef0
+        readOnly: fsap-0fedcba9876543210
+  path: datasets
+  grants: [...]
+```
+
+The volumes are mounted by the EFS CSI driver (`efs.csi.aws.com`). The path is fixed (no `{namespace}`) and nothing is provisioned: no preparer, no quota. A claim whose access has no access point stays Pending; a read-only claim is never given the read-write one. sharedfs has no AWS credentials and does not look at the access points: `path` is your statement of their root, used to detect overlapping shares, and the share shows `AccessPointVerified: False`. With the guard policy (`config/policy`), list the file system in `accessPointFileSystems` of the `sharedfs-guard` ConfigMap.
+
+What you have to arrange, because sharedfs cannot:
+
+- **An access point is not an authorization boundary between tenants.** Every mount uses the CSI node plugin's identity, so AWS cannot tell which Pod asked. The gate is who may create a PersistentVolume with a given handle, and the integrity of the node. For tenants that do not trust each other use one file system each, dedicated nodes, and mount-target security groups that accept port 2049 only from that tenant's nodes.
+- **The backing bucket is a second front door.** Anyone with IAM access to it bypasses grants, read-only classes, access-point roots and revocation. Keep workload roles away from it.
+- **Pods need not use the kernel mount.** Refuse anonymous clients and clients without an access point in the file system policy, keep Pods from the node's credentials (IMDS), and deny Pod egress to port 2049.
+- **Versioning is required**, so deleted files may remain as versions: sharedfs does not claim erasure.
+
 ## What it does not do
 
 - **It is not isolation against privileged workloads.** The boundary is the mount. A pod that is privileged, uses `hostPath`, or can create PersistentVolumes can reach the whole file system without sharedfs. Run tenant namespaces at Pod Security `baseline` or stricter.
@@ -106,7 +131,7 @@ Then start the controller with `--quota-namespace=sharedfs-quota --quota-image=r
 - **No quotas on Lustre 2.12, or on directories sharedfs did not create.** Capacity and inodes are then shared by every directory of the file system.
 - **Replicas share a directory.** Every replica of a StatefulSet gets its own claim, but all of them mount the same directory. Use `subPathExpr` with the pod name for a directory per replica.
 - **Kueue does not see Pending claims.** A Job whose claim is NotGranted is still admitted and holds its quota; use `waitForPodsReady`. If Kueue manages plain pods, exclude the controller namespace, or preparer pods wait on a scheduling gate.
-- **Only FSx for Lustre can mount a directory.** FSx for OpenZFS volumes with `ResourceType: filesystem` are supported for `path: "/"` only, because the driver rejects other paths, and so without `provision`. EFS is not supported: its driver mounts from `volumeHandle`.
+- **Only FSx for Lustre mounts and creates directories by itself.** FSx for OpenZFS volumes with `ResourceType: filesystem` are supported for `path: "/"` only, because the driver rejects other paths, and so without `provision`. S3 Files is supported through access points an admin makes (below). EFS is not supported yet.
 - **Same file system, different names.** Shares are compared by the source's driver and mount attributes, with DNS names compared case-insensitively. Two source PersistentVolumes that reach one file system by an IP address and a DNS name are taken as different file systems.
 
 ## Install

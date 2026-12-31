@@ -53,6 +53,7 @@ Group `sharedfs.io`, version `v1alpha1`.
 | Field | Meaning |
 |---|---|
 | `spec.persistentVolumeRef` | The existing PersistentVolume of the file system. It must be bound or reserved |
+| `spec.source` | Instead of it: a file system mounted through access points that exist (`s3Files`). Fixed path, nothing provisioned |
 | `spec.path` | `"/"`, or relative segments of `[A-Za-z0-9._-]` (not starting with `.` or `-`), or `{namespace}` as a whole segment. At most 32 segments of 255 bytes, 1024 bytes in all |
 | `spec.grants[]` | `{namespaceSelector, access}`. A claim needs one grant that selects its namespace and allows the access of its class. Selectors must not be empty |
 | `spec.provision` | Optional `{uid, gid, mode, quota}`: create the directory on first use, and limit it with a project quota (`quota: {storage, inodes}`, the only part that may change) |
@@ -63,6 +64,8 @@ Group `sharedfs.io`, version `v1alpha1`.
 Everything but the grants and the quota limits is immutable (CEL), so a share's path and source reference never change under the volumes it has provisioned. To change a path, create another share. `provision` requires a path other than `"/"`.
 
 **FilesystemShareDirectory** (cluster-scoped, created by the controller) records one directory of a share: which share (name and UID), which namespace and namespace UID, which expanded path, its project ID for a share with a quota, and, with `provision`, whether it is Prepared and whether its limit holds. Its spec is immutable, except that a project ID can be set once. An admin deletes it to let a recreated namespace take the directory.
+
+**Backends** (`internal/backend`) are what differs between kinds of source: the attributes read, how a file system is identified, its capabilities and its CSI volume source. A `mounted` source (the FSx drivers) comes from a PersistentVolume and mounts from `volumeAttributes`, with a handle that only identifies the volume. An access-point source comes from `spec.source`; its driver mounts from `volumeHandle` (`s3files:<file system>::<access point>`, aws-efs-csi-driver `pkg/driver/node.go`), so volumes of one share and access have the same handle. Whether that is safe for two such volumes in one Pod or on one node is not yet tested.
 
 The path rules are implemented twice, in CEL for admission and in Go (`internal/sharepath`) for the controller and the preparer. One list of examples (`ValidExamples` and `InvalidExamples` in `internal/sharepath/examples.go`) is run against both.
 

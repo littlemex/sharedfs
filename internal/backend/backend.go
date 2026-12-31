@@ -12,6 +12,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
+	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
 	"github.com/littlemex/sharedfs/internal/driver"
 	"github.com/littlemex/sharedfs/internal/sharepath"
 )
@@ -29,8 +30,11 @@ type Backend interface {
 	Capabilities() Capabilities
 	// AccessMode is the first access mode of its volumes, the one kubelet passes to the driver.
 	AccessMode() corev1.PersistentVolumeAccessMode
-	// VolumeSource mounts the expanded path, under a handle that only identifies the volume.
-	VolumeSource(attrs map[string]string, handle, expanded string) *corev1.CSIPersistentVolumeSource
+	// Has reports whether the source can be mounted with the access at all.
+	Has(attrs map[string]string, access sharedfsv1alpha1.Access) bool
+	// VolumeSource mounts the expanded path with the access. handle identifies the volume; a
+	// backend whose driver reads the mount target from the handle does not use it.
+	VolumeSource(attrs map[string]string, handle, expanded string, access sharedfsv1alpha1.Access) *corev1.CSIPersistentVolumeSource
 }
 
 // Capabilities is what a backend can do. A share asking for more is refused, never served with
@@ -38,6 +42,10 @@ type Backend interface {
 type Capabilities struct {
 	// SubDirectories: a directory below the file system root can be mounted on its own.
 	SubDirectories bool
+	// PerNamespace: a path with {namespace} can be mounted for each namespace.
+	PerNamespace bool
+	// Provision: the directory can be created by a preparer pod, and limited by a quota.
+	Provision bool
 }
 
 // Lookup returns the backend of a CSI driver.
@@ -67,7 +75,7 @@ func (m mounted) Attributes(attrs map[string]string) (map[string]string, []strin
 }
 
 func (m mounted) Capabilities() Capabilities {
-	return Capabilities{SubDirectories: m.profile.SubPath != nil}
+	return Capabilities{SubDirectories: m.profile.SubPath != nil, PerNamespace: m.profile.SubPath != nil, Provision: true}
 }
 
 func (m mounted) AccessMode() corev1.PersistentVolumeAccessMode { return m.profile.AccessMode }
@@ -101,9 +109,12 @@ func (m mounted) subPathBase(attrs map[string]string) string {
 	return m.profile.SubPath.Default
 }
 
+// Has: a source PersistentVolume is mounted either way; read-only is a mount option.
+func (m mounted) Has(map[string]string, sharedfsv1alpha1.Access) bool { return true }
+
 // VolumeSource carries no fsType, so the CSIDriver's fsGroup handling never applies a recursive
 // chown.
-func (m mounted) VolumeSource(attrs map[string]string, handle, expanded string) *corev1.CSIPersistentVolumeSource {
+func (m mounted) VolumeSource(attrs map[string]string, handle, expanded string, _ sharedfsv1alpha1.Access) *corev1.CSIPersistentVolumeSource {
 	out := maps.Clone(attrs)
 	if expanded != sharepath.Root && m.profile.SubPath != nil {
 		out[m.profile.SubPath.Attribute] = sharepath.Join(m.subPathBase(attrs), expanded)

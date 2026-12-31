@@ -2,7 +2,6 @@ package controller
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -130,11 +129,11 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 		// A root process can move its files to any project (measured), into a quota's directory
 		// or out of it, so where any share of the file system has a quota, every read-write writer
 		// must be unable to run as root.
-		var sourcePV corev1.PersistentVolume
-		if err := r.Get(ctx, types.NamespacedName{Name: share.Spec.PersistentVolumeRef.Name}, &sourcePV); err != nil {
-			return ctrl.Result{}, client.IgnoreNotFound(err)
+		src, _, err := shareSource(ctx, r.Client, share)
+		if err != nil {
+			return ctrl.Result{}, err
 		}
-		if src, err := volume.Resolve(&sourcePV); err == nil {
+		if src != nil {
 			fs, _ := src.Identity()
 			if quoted, err := quotaOnFilesystem(ctx, r.Client, fs); err != nil {
 				return ctrl.Result{}, err
@@ -146,18 +145,24 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 		}
 	}
 
-	var sourcePV corev1.PersistentVolume
-	if err := r.Get(ctx, types.NamespacedName{Name: share.Spec.PersistentVolumeRef.Name}, &sourcePV); err != nil {
+	src, bad, err := shareSource(ctx, r.Client, share)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
-	src, err := volume.ResolveFor(share, &sourcePV)
-	if err == nil && !src.Reserved {
-		err = errors.New("the source is no longer reserved")
+	if bad == nil {
+		bad = checkResolved(share, src)
+	}
+	if bad == nil && !src.Reserved {
+		bad = &volume.SourceError{Reason: sharedfsv1alpha1.ReasonSourceUnreserved, Message: "the source is no longer reserved"}
 	}
 	tmpl, perr := sharepath.Parse(share.Spec.Path)
-	if err != nil || perr != nil {
+	if bad != nil || perr != nil {
 		// The share was Ready a moment ago; its own reconcile turns it not Ready.
 		return r.pending(pvc, sharedfsv1alpha1.EventShareNotReady, fmt.Sprintf("FilesystemShare %s is not Ready: its source changed", share.Name))
+	}
+	if !src.Backend.Has(src.VolumeAttributes, access) {
+		return r.pending(pvc, sharedfsv1alpha1.EventUnsupportedClaim, fmt.Sprintf(
+			"FilesystemShare %s has no access point for %s claims", share.Name, access))
 	}
 	expanded, err := tmpl.Expand(ns.Name)
 	if err != nil {

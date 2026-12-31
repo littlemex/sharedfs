@@ -103,15 +103,55 @@ type Quota struct {
 	Inodes *int64 `json:"inodes,omitempty"`
 }
 
+// AccessPoints names the access points that mount a share's path, made by the admin. Read-write
+// and read-only claims get different ones, so their volumes never share a handle; a claim whose
+// access has none is not provisioned.
+// +kubebuilder:validation:XValidation:rule="has(self.readWrite) || has(self.readOnly)",message="name at least one access point"
+// +kubebuilder:validation:XValidation:rule="!has(self.readWrite) || !has(self.readOnly) || self.readWrite != self.readOnly",message="readWrite and readOnly must be different access points"
+type AccessPoints struct {
+	// +optional
+	// +kubebuilder:validation:Pattern=`^fsap-[0-9a-f]{8,40}$`
+	ReadWrite string `json:"readWrite,omitempty"`
+	// +optional
+	// +kubebuilder:validation:Pattern=`^fsap-[0-9a-f]{8,40}$`
+	ReadOnly string `json:"readOnly,omitempty"`
+}
+
+// AccessPointSource is a file system mounted through access points, without a source
+// PersistentVolume. sharedfs cannot see where an access point is rooted: spec.path is the admin's
+// statement of it, used to detect overlapping shares.
+type AccessPointSource struct {
+	// +required
+	// +kubebuilder:validation:Pattern=`^fs-[0-9a-f]{8,40}$`
+	FileSystemID string `json:"fileSystemId"`
+
+	// +required
+	AccessPoints AccessPoints `json:"accessPoints"`
+}
+
+// ShareSource is a source named directly instead of through a PersistentVolume.
+type ShareSource struct {
+	// s3Files is an Amazon S3 Files file system, mounted by the EFS CSI driver.
+	// +required
+	S3Files *AccessPointSource `json:"s3Files"`
+}
+
 // FilesystemShareSpec offers one path of an existing file system to the namespaces its grants
 // select. The whole spec except grants is immutable.
-// +kubebuilder:validation:XValidation:rule="self.persistentVolumeRef == oldSelf.persistentVolumeRef && self.path == oldSelf.path && (has(self.provision) == has(oldSelf.provision)) && (!has(self.provision) || (self.provision.uid == oldSelf.provision.uid && self.provision.gid == oldSelf.provision.gid && self.provision.mode == oldSelf.provision.mode))",message="only grants and quota limits can change; create a new FilesystemShare instead"
+// +kubebuilder:validation:XValidation:rule="has(self.persistentVolumeRef) != has(self.source)",message="set exactly one of persistentVolumeRef and source"
+// +kubebuilder:validation:XValidation:rule="!has(self.source) || (!self.path.contains('{namespace}') && !has(self.provision))",message="with source, the path is fixed (no {namespace}) and nothing is provisioned: the access points already exist"
+// +kubebuilder:validation:XValidation:rule="has(self.source) == has(oldSelf.source) && (!has(self.source) || self.source == oldSelf.source)",message="only grants and quota limits can change; create a new FilesystemShare instead"
+// +kubebuilder:validation:XValidation:rule="has(self.persistentVolumeRef) == has(oldSelf.persistentVolumeRef) && (!has(self.persistentVolumeRef) || self.persistentVolumeRef == oldSelf.persistentVolumeRef) && self.path == oldSelf.path && (has(self.provision) == has(oldSelf.provision)) && (!has(self.provision) || (self.provision.uid == oldSelf.provision.uid && self.provision.gid == oldSelf.provision.gid && self.provision.mode == oldSelf.provision.mode))",message="only grants and quota limits can change; create a new FilesystemShare instead"
 type FilesystemShareSpec struct {
 	// persistentVolumeRef names the existing static PersistentVolume of the file system. It is
 	// only read. It must be bound or reserved with claimRef, otherwise any namespace could bind
-	// it directly.
-	// +required
-	PersistentVolumeRef PersistentVolumeReference `json:"persistentVolumeRef"`
+	// it directly. Set exactly one of this and source.
+	// +optional
+	PersistentVolumeRef PersistentVolumeReference `json:"persistentVolumeRef,omitzero"`
+
+	// source names a file system mounted through access points.
+	// +optional
+	Source *ShareSource `json:"source,omitempty"`
 
 	// path inside the file system that the share exposes: "/" for the root, or a relative path
 	// such as "datasets" or "checkpoints/{namespace}". "{namespace}" takes a whole segment and

@@ -19,6 +19,9 @@ data:
   # controller's image; set both before deploying.
   preparerRepository: registry.example.com/sharedfs-controller
   quotaRepository: registry.example.com/sharedfs-quota
+  # File systems the controller may mount through access points (spec.source), comma separated,
+  # for example "fs-0123456789abcdef0". Empty: none. The controller cannot change this ConfigMap.
+  accessPointFileSystems: ""
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -41,12 +44,18 @@ spec:
   - expression: >-
       request.operation == 'DELETE' ? oldObject.metadata.name.startsWith('sfs-') :
       (object.metadata.name.startsWith('sfs-') && has(object.spec.csi) &&
-       object.spec.csi.driver in ['fsx.csi.aws.com', 'fsx.openzfs.csi.aws.com'] &&
-       object.spec.csi.volumeHandle.startsWith('sharedfs:') &&
+       ((object.spec.csi.driver in ['fsx.csi.aws.com', 'fsx.openzfs.csi.aws.com'] &&
+         object.spec.csi.volumeHandle.startsWith('sharedfs:')) ||
+        (object.spec.csi.driver == 'efs.csi.aws.com' &&
+         object.spec.csi.volumeHandle.matches('^s3files:fs-[0-9a-f]{8,40}::fsap-[0-9a-f]{8,40}$') &&
+         !has(object.spec.csi.volumeAttributes) && !has(object.spec.csi.nodePublishSecretRef) &&
+         !has(object.spec.csi.nodeStageSecretRef) && !has(object.spec.csi.fsType) &&
+         (!has(object.spec.mountOptions) || object.spec.mountOptions.all(o, o == 'ro')) &&
+         !object.metadata.name.startsWith('sfs-prep-') && !object.metadata.name.startsWith('sfs-quota-'))) &&
        has(object.spec.claimRef) && has(object.spec.claimRef.uid) &&
        ((!object.metadata.name.startsWith('sfs-prep-') && !object.metadata.name.startsWith('sfs-quota-')) ||
         (object.spec.claimRef.namespace in ['sharedfs-system', 'sharedfs-quota'] && object.spec.claimRef.name == object.metadata.name)))
-    message: "the sharedfs controller may only create, change and delete its own CSI volumes: supported drivers, named sfs-*, with a sharedfs handle, reserved for a claim by UID"
+    message: "the sharedfs controller may only create, change and delete its own CSI volumes: supported drivers, named sfs-*, with a sharedfs handle (or an S3 Files access point, with no attributes or other mount options), reserved for a claim by UID"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -56,6 +65,48 @@ metadata:
     app.kubernetes.io/name: sharedfs
 spec:
   policyName: controller-guard-volumes
+  validationActions: [Deny]
+---
+# A volume of an access point is mounted by what its handle names: the file system has to be one
+# the admin listed. (A policy of its own, so that volumes of other drivers need no parameters.)
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: controller-guard-access-points
+  labels:
+    app.kubernetes.io/name: sharedfs
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: v1, kind: ConfigMap}
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE", "UPDATE"]
+      resources: ["persistentvolumes"]
+  matchConditions:
+  - name: by-controller
+    expression: "request.userInfo.username == 'system:serviceaccount:sharedfs-system:sharedfs-controller-manager'"
+  - name: through-an-access-point
+    expression: "has(object.spec.csi) && object.spec.csi.driver == 'efs.csi.aws.com'"
+  validations:
+  - expression: >-
+      has(params.data.accessPointFileSystems) &&
+      object.spec.csi.volumeHandle.split(':')[1] in params.data.accessPointFileSystems.split(',')
+    message: "the file system is not listed in accessPointFileSystems of the sharedfs-guard ConfigMap"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: controller-guard-access-points
+  labels:
+    app.kubernetes.io/name: sharedfs
+spec:
+  policyName: controller-guard-access-points
+  paramRef:
+    name: sharedfs-guard
+    namespace: sharedfs-system
+    parameterNotFoundAction: Deny
   validationActions: [Deny]
 ---
 apiVersion: admissionregistration.k8s.io/v1

@@ -93,19 +93,28 @@ func ResolveFor(share *sharedfsv1alpha1.FilesystemShare, pv *corev1.PersistentVo
 	if err != nil {
 		return nil, err
 	}
+	if err := CheckResolved(share, src); err != nil {
+		return nil, err
+	}
+	return src, nil
+}
+
+// CheckResolved refuses a source that is not the file system the share was checked with, or that
+// cannot mount the share's directory (see ResolveFor).
+func CheckResolved(share *sharedfsv1alpha1.FilesystemShare, src *Source) error {
 	if share.Spec.Path != sharepath.Root && !src.Backend.Capabilities().SubDirectories {
-		return nil, &SourceError{sharedfsv1alpha1.ReasonSubPathUnsupported,
+		return &SourceError{sharedfsv1alpha1.ReasonSubPathUnsupported,
 			fmt.Sprintf("driver %s cannot mount a directory below the root", src.Backend.Driver())}
 	}
 	if res := share.Status.Resolved; res != nil {
 		checked, _ := Recorded(res)
 		wasFS, wasBase := checked.Identity()
 		if fs, base := src.Identity(); fs != wasFS || base != wasBase {
-			return nil, &SourceError{sharedfsv1alpha1.ReasonSourceChanged,
-				fmt.Sprintf("%s is another file system than the share was checked with", pv.Name)}
+			return &SourceError{sharedfsv1alpha1.ReasonSourceChanged,
+				"the source is another file system than the share was checked with"}
 		}
 	}
-	return src, nil
+	return nil
 }
 
 // Status is the informational copy shown on the FilesystemShare.
@@ -125,11 +134,34 @@ func (s *Source) Identity() (fs string, base string) {
 	return s.Backend.Identity(s.VolumeAttributes)
 }
 
+// FromSpec is the source a share names itself (spec.source). There is no PersistentVolume to
+// copy from or to reserve: only sharedfs, and whoever may create PersistentVolumes, can mount it.
+func FromSpec(spec *sharedfsv1alpha1.ShareSource) (*Source, error) {
+	ap := spec.S3Files
+	if ap == nil {
+		return nil, &SourceError{sharedfsv1alpha1.ReasonInvalidSource, "spec.source names no file system"}
+	}
+	b := backend.S3Files()
+	attrs, missing := b.Attributes(map[string]string{
+		backend.AttributeFileSystemID: ap.FileSystemID,
+		backend.AttributeReadWrite:    ap.AccessPoints.ReadWrite,
+		backend.AttributeReadOnly:     ap.AccessPoints.ReadOnly,
+	})
+	if len(missing) > 0 {
+		return nil, &SourceError{sharedfsv1alpha1.ReasonInvalidSource, "spec.source lacks " + strings.Join(missing, ", ")}
+	}
+	return &Source{Backend: b, VolumeHandle: "s3files:" + ap.FileSystemID, VolumeAttributes: attrs, Reserved: true}, nil
+}
+
 // Recorded rebuilds, from the copy a share shows in its status, what is needed to compare and
 // judge a source that is gone or has changed. It reports false for a driver that is not
 // supported; the source returned then matches no supported one.
 func Recorded(res *sharedfsv1alpha1.ResolvedSource) (*Source, bool) {
 	b, ok := backend.Lookup(res.Driver)
+	if res.Driver == backend.DriverEFS {
+		// Only spec.source records this driver: a source PersistentVolume of it never resolves.
+		b, ok = backend.S3Files(), true
+	}
 	if !ok {
 		b = backend.Unknown()
 	}

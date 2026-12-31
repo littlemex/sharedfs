@@ -25,7 +25,13 @@ const (
 	// ConditionQuotaApplied is set on a FilesystemShareDirectory of a share with a quota: the
 	// directory's project has the share's limits.
 	ConditionQuotaApplied = "QuotaApplied"
+	// ConditionAccessPointVerified is set on a share with spec.source: whether sharedfs has
+	// checked where its access points are rooted. It does not yet check any.
+	ConditionAccessPointVerified = "AccessPointVerified"
 )
+
+// ReasonUnverified is the reason of AccessPointVerified while the admin's statement is all there is.
+const ReasonUnverified = "Unverified"
 
 // Reasons of FilesystemShare Ready.
 const (
