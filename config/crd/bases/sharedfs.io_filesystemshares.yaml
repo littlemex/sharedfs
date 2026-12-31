@@ -279,6 +279,10 @@ spec:
                 nothing is provisioned: they already exist'
               rule: '!has(self.source) || !has(self.source.s3Files.accessPoints) ||
                 (!self.path.contains(''{namespace}'') && !has(self.provision))'
+            - message: 'without accessPoints, provision is required: the access point
+                made has to act as a user of its own'
+              rule: '!has(self.source) || has(self.source.s3Files.accessPoints) ||
+                has(self.provision)'
             - message: with source, provision needs a uid above 0 (the access point
                 acts as it) and takes no quota
               rule: '!has(self.source) || !has(self.provision) || (self.provision.uid

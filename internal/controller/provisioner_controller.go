@@ -191,6 +191,10 @@ func (r *ProvisionerReconciler) provision(ctx context.Context, pvc *corev1.Persi
 		if err != nil {
 			return ctrl.Result{}, err
 		}
+		// Live: a volume made from a stale view could name an access point that is being deleted.
+		if err := r.APIReader.Get(ctx, client.ObjectKeyFromObject(ap), ap); err != nil {
+			return ctrl.Result{RequeueAfter: time.Second}, client.IgnoreNotFound(err)
+		}
 		cond := meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady)
 		if cond == nil || cond.Status != metav1.ConditionTrue || ap.Status.AccessPointID == "" || !ap.DeletionTimestamp.IsZero() ||
 			ap.Status.FileSystemID != share.Spec.Source.S3Files.FileSystemID {

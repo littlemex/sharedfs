@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3files"
@@ -67,7 +68,8 @@ func runAccessPointController(ctx context.Context, fileSystems []string, probes 
 		return err
 	}
 	r := &accesspoint.Reconciler{Client: mgr.GetClient(), Live: mgr.GetAPIReader(), FileSystems: fileSystems,
-		AWS: accesspoint.S3Files{Client: s3files.NewFromConfig(aws)}}
+		Drain: 10 * time.Second,
+		AWS:   accesspoint.S3Files{Client: s3files.NewFromConfig(aws)}}
 	if err := r.SetupWithManager(mgr); err != nil {
 		return err
 	}

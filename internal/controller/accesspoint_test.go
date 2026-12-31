@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -36,13 +37,15 @@ import (
 	"github.com/littlemex/sharedfs/internal/backend"
 )
 
-// fakeAWS holds access points as S3 Files would, with the client token making Create idempotent.
+// fakeAWS holds access points. A repeated token is not taken to give the same one back: that is not yet seen on
+// S3 Files, so finding one that was made and not recorded must not rest on it.
 type fakeAWS struct {
 	mu      sync.Mutex
 	points  map[string]accesspoint.Info
 	tokens  map[string]string
 	asked   []accesspoint.Request
 	deleted []string
+	fail    error
 }
 
 func newFakeAWS() *fakeAWS {
@@ -53,9 +56,6 @@ func (f *fakeAWS) Create(_ context.Context, r accesspoint.Request) (string, erro
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, r)
-	if id, ok := f.tokens[r.Token]; ok {
-		return id, nil
-	}
 	id := hexID("fsap-")
 	f.tokens[r.Token] = id
 	f.points[id] = accesspoint.Info{ID: id, FileSystemID: r.FileSystemID, Root: r.Root, User: r.User, Available: true}
@@ -65,6 +65,9 @@ func (f *fakeAWS) Create(_ context.Context, r accesspoint.Request) (string, erro
 func (f *fakeAWS) Describe(_ context.Context, id string) (accesspoint.Info, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail != nil {
+		return accesspoint.Info{}, f.fail
+	}
 	info, ok := f.points[id]
 	if !ok {
 		return accesspoint.Info{}, accesspoint.ErrNotFound
@@ -153,6 +156,8 @@ var _ = Describe("The access-point controller", func() {
 	})
 
 	It("does not follow a request that says more than the share", func() {
+		ns := namespace("a")
+		create(ns)
 		s := managed("teams/{namespace}")
 		create(s)
 		readyShare(s)
@@ -164,6 +169,9 @@ var _ = Describe("The access-point controller", func() {
 					Namespace: namespace, Path: path, Access: access,
 				},
 			}
+			// Owned by the share, for a namespace that exists and is granted: only what is forged can
+			// be the reason for a refusal.
+			Expect(controllerutil.SetOwnerReference(s, ap, k8sClient.Scheme())).To(Succeed())
 			create(ap)
 			serve(ap.Name)
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ap), ap)).To(Succeed())
@@ -171,13 +179,17 @@ var _ = Describe("The access-point controller", func() {
 		}
 		for _, ap := range []*sharedfsv1alpha1.FilesystemShareAccessPoint{
 			forge("", "/", sharedfsv1alpha1.AccessReadWrite),
-			forge("x", "teams", sharedfsv1alpha1.AccessReadWrite),
-			forge("x", "teams/y", sharedfsv1alpha1.AccessReadOnly),
+			forge(ns.Name, "teams", sharedfsv1alpha1.AccessReadWrite),
+			forge(ns.Name, "teams/y", sharedfsv1alpha1.AccessReadOnly),
 		} {
 			Expect(meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady)).To(
 				haveCondition(metav1.ConditionFalse, sharedfsv1alpha1.ReasonAccessPointRefused))
 		}
 		Expect(aws.asked).To(BeEmpty())
+		// The control: the same request with nothing forged is served.
+		good := forge(ns.Name, "teams/"+ns.Name, sharedfsv1alpha1.AccessReadWrite)
+		Expect(meta.FindStatusCondition(good.Status.Conditions, sharedfsv1alpha1.ConditionReady)).To(
+			haveCondition(metav1.ConditionTrue, sharedfsv1alpha1.ReasonVerified))
 	})
 
 	It("makes nothing for a request the core would not have made", func() {
@@ -237,6 +249,37 @@ var _ = Describe("The access-point controller", func() {
 		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(&ap), &ap))).To(BeTrue())
 	})
 
+	It("does not take as its own an access point of the right name that is not what it would make", func() {
+		ns := namespace("a")
+		create(ns)
+		s := managed("scratch/named")
+		create(s)
+		readyShare(s)
+		create(claim(ns.Name, s.Name+"-rw"))
+		Eventually(func() int { return len(requests(s)) }, timeout, interval).Should(Equal(1))
+		ap := requests(s)[0]
+		for _, wrong := range []accesspoint.Info{
+			{FileSystemID: fs, Root: "/elsewhere", User: &accesspoint.User{UID: 1000, GID: 1000}},
+			{FileSystemID: fs, Root: "/scratch/named", User: &accesspoint.User{UID: 2000, GID: 2000}},
+		} {
+			wrong.ID, wrong.Available = hexID("fsap-"), true
+			aws.points[wrong.ID], aws.tokens[string(ap.UID)] = wrong, wrong.ID
+			serve(ap.Name)
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(&ap), &ap)).To(Succeed())
+			Expect(ap.Status.Created).To(BeFalse())
+			Expect(meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady)).To(
+				haveCondition(metav1.ConditionFalse, sharedfsv1alpha1.ReasonAccessPointMismatch))
+		}
+		// Nor deleted with the request; nor is one the record does not call the controller's.
+		ap.Status.AccessPointID = aws.tokens[string(ap.UID)]
+		Expect(k8sClient.Status().Update(ctx, &ap)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, &ap)).To(Succeed())
+		serve(ap.Name)
+		Expect(aws.deleted).To(BeEmpty())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(&ap), &ap))).To(BeTrue())
+		Expect(aws.asked).To(BeEmpty())
+	})
+
 	It("acts only on the file systems it was told about", func() {
 		ns := namespace("a")
 		create(ns)
@@ -254,7 +297,7 @@ var _ = Describe("The access-point controller", func() {
 
 	It("says an access point an admin named is not what the share says, and stops the share", func() {
 		ap := hexID("fsap-")
-		aws.points[ap] = accesspoint.Info{ID: ap, FileSystemID: fs, Root: "/elsewhere", Available: true}
+		aws.points[ap] = accesspoint.Info{ID: ap, FileSystemID: fs, Root: "/elsewhere", User: &accesspoint.User{UID: 7, GID: 7}, Available: true}
 		s := s3Share(fs, ap, "", "datasets", grant("a", sharedfsv1alpha1.AccessReadOnly))
 		create(s)
 		readyShare(s)
@@ -262,8 +305,27 @@ var _ = Describe("The access-point controller", func() {
 		serve(requests(s)[0].Name)
 		Eventually(readyOf(s), timeout, interval).Should(haveCondition(metav1.ConditionFalse, sharedfsv1alpha1.ReasonAccessPointMismatch))
 
+		// An error that comes after says nothing for the access point: the share stays stopped.
+		aws.fail = errors.New("throttled")
+		_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: requests(s)[0].Name}})
+		Expect(err).To(HaveOccurred())
+		aws.fail = nil
+		var request sharedfsv1alpha1.FilesystemShareAccessPoint
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: requests(s)[0].Name}, &request)).To(Succeed())
+		Expect(meta.FindStatusCondition(request.Status.Conditions, sharedfsv1alpha1.ConditionReady)).To(
+			haveCondition(metav1.ConditionFalse, sharedfsv1alpha1.ReasonAccessPointMismatch))
+
+		// Root, or no user at all, is as wrong as another root directory.
+		for _, user := range []*accesspoint.User{nil, {UID: 0, GID: 0}} {
+			aws.points[ap] = accesspoint.Info{ID: ap, FileSystemID: fs, Root: "/datasets", User: user, Available: true}
+			serve(requests(s)[0].Name)
+			Expect(k8sClient.Get(ctx, client.ObjectKey{Name: requests(s)[0].Name}, &request)).To(Succeed())
+			Expect(meta.FindStatusCondition(request.Status.Conditions, sharedfsv1alpha1.ConditionReady)).To(
+				haveCondition(metav1.ConditionFalse, sharedfsv1alpha1.ReasonAccessPointMismatch))
+		}
+
 		// Put right in AWS, it is checked, and the share says so.
-		aws.points[ap] = accesspoint.Info{ID: ap, FileSystemID: fs, Root: "/datasets", Available: true}
+		aws.points[ap] = accesspoint.Info{ID: ap, FileSystemID: fs, Root: "/datasets", User: &accesspoint.User{UID: 7, GID: 7}, Available: true}
 		serve(requests(s)[0].Name)
 		Eventually(func(g Gomega) *metav1.Condition {
 			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(s), s)).To(Succeed())

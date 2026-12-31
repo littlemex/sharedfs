@@ -43,6 +43,8 @@ type Reconciler struct {
 	AWS  API
 	// FileSystems are the only file systems it acts on.
 	FileSystems []string
+	// Drain is the wait between taking a request out of use and looking for the volumes that name it.
+	Drain time.Duration
 }
 
 // Its rights are in config/access-points, apart from the core's: generated markers would add them to
@@ -84,6 +86,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 			return ctrl.Result{RequeueAfter: recheck}, r.report(ctx, &ap, sharedfsv1alpha1.ReasonAccessPointRefused, why)
 		}
 		if id, err = r.create(ctx, &ap, want); err != nil {
+			if errors.Is(err, errNotOurs) {
+				return ctrl.Result{RequeueAfter: recheck}, nil // reported
+			}
 			return ctrl.Result{}, err
 		}
 	}
@@ -142,6 +147,9 @@ func (r *Reconciler) mayMake(ctx context.Context, ap *sharedfsv1alpha1.Filesyste
 	return "the share does not grant namespace " + ns.Name + " this access", nil
 }
 
+// errNotOurs: an access point bears the request's name and is not what the request asks for.
+var errNotOurs = errors.New("the access point of this name is not the request's")
+
 // create makes the access point of a request, or finds the one made and not recorded.
 func (r *Reconciler) create(ctx context.Context, ap *sharedfsv1alpha1.FilesystemShareAccessPoint, want Request) (string, error) {
 	// The finalizer first: an access point made and then forgotten would never be deleted.
@@ -152,7 +160,29 @@ func (r *Reconciler) create(ctx context.Context, ap *sharedfsv1alpha1.Filesystem
 			return "", err
 		}
 	}
+	// Where it is about to be made, so that one made and not recorded is looked for there, and only
+	// there, even if this controller is told about other file systems later.
+	if ap.Status.FileSystemID != want.FileSystemID {
+		before := ap.DeepCopy()
+		ap.Status.FileSystemID = want.FileSystemID
+		if err := r.Status().Patch(ctx, ap, client.MergeFrom(before)); err != nil {
+			return "", err
+		}
+	}
 	id, err := r.AWS.Find(ctx, want.FileSystemID, want.Name)
+	if err == nil && id != "" {
+		// Its name is not proof enough to own, and later delete: it has to be what would be made.
+		var got Info
+		if got, err = r.AWS.Describe(ctx, id); err == nil {
+			if why := differs(want, got, false); why != "" {
+				if err := r.report(ctx, ap, sharedfsv1alpha1.ReasonAccessPointMismatch,
+					fmt.Sprintf("access point %s has this request's name and %s", id, why)); err != nil {
+					return "", err
+				}
+				return "", errNotOurs
+			}
+		}
+	}
 	if err == nil && id == "" {
 		id, err = r.AWS.Create(ctx, want)
 	}
@@ -195,6 +225,9 @@ func (r *Reconciler) wanted(ap *sharedfsv1alpha1.FilesystemShareAccessPoint, sha
 		Token: string(ap.UID), Name: "sharedfs-" + string(ap.UID), FileSystemID: src.FileSystemID, Root: "/" + strings.TrimPrefix(path, "/"),
 		Tags: map[string]string{"sharedfs.io/share": share.Name, "sharedfs.io/share-uid": string(share.UID), "sharedfs.io/access": string(ap.Spec.Access)},
 	}
+	if p := share.Spec.Provision; p == nil && src.AccessPoints == (sharedfsv1alpha1.AccessPoints{}) {
+		return Request{}, "", errors.New("provision is required: without it the access point acts as no user of its own")
+	}
 	if p := share.Spec.Provision; p != nil {
 		if p.UID <= 0 {
 			return Request{}, "", errors.New("provision.uid must be above 0")
@@ -223,9 +256,11 @@ func differs(want Request, got Info, supplied bool) string {
 		return fmt.Sprintf("is of file system %s, not %s", got.FileSystemID, want.FileSystemID)
 	case strings.TrimSuffix(got.Root, "/") != strings.TrimSuffix(want.Root, "/"):
 		return fmt.Sprintf("is rooted at %s, not %s", got.Root, want.Root)
-	case got.User != nil && got.User.UID == 0:
+	case got.User == nil:
+		return "enforces no user: Pods would act as whoever they run as, root included"
+	case got.User.UID == 0:
 		return "acts as root"
-	case !supplied && want.User != nil && (got.User == nil || *got.User != *want.User):
+	case !supplied && want.User != nil && *got.User != *want.User:
 		return "does not act as the user of provision"
 	}
 	return ""
@@ -243,6 +278,12 @@ func ready(ap *sharedfsv1alpha1.FilesystemShareAccessPoint, ok bool, reason, msg
 
 // report says why a request is not ready.
 func (r *Reconciler) report(ctx context.Context, ap *sharedfsv1alpha1.FilesystemShareAccessPoint, reason, msg string) error {
+	// A mismatch stops the share. It stays until a check passes: an error that comes after it says
+	// nothing about the access point being right.
+	if cur := meta.FindStatusCondition(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady); cur != nil &&
+		cur.Reason == sharedfsv1alpha1.ReasonAccessPointMismatch && reason != sharedfsv1alpha1.ReasonAccessPointMismatch {
+		return nil
+	}
 	before := ap.DeepCopy()
 	ready(ap, false, reason, msg)
 	return r.patchStatus(ctx, ap, before)
@@ -260,26 +301,26 @@ func (r *Reconciler) finalize(ctx context.Context, ap *sharedfsv1alpha1.Filesyst
 	if !controllerutil.ContainsFinalizer(ap, Finalizer) {
 		return ctrl.Result{}, nil
 	}
-	// Not ready before the volumes are listed, so that the core names it in no new one.
+	// Not ready before the volumes are listed, so that the core names it in no new one; and a moment
+	// for a volume it was about to make.
 	if meta.IsStatusConditionTrue(ap.Status.Conditions, sharedfsv1alpha1.ConditionReady) {
 		if err := r.report(ctx, ap, sharedfsv1alpha1.ReasonAccessPointPending, "being deleted"); err != nil {
 			return ctrl.Result{}, err
+		}
+		if r.Drain > 0 {
+			return ctrl.Result{RequeueAfter: r.Drain}, nil
 		}
 	}
 	id := ap.Status.AccessPointID
 	if !ap.Status.Created {
 		id = "" // an admin's access point is never deleted
-		if ap.Status.AccessPointID == "" && len(r.FileSystems) > 0 {
+		if ap.Status.AccessPointID == "" && ap.Status.FileSystemID != "" {
 			// Made, perhaps, and the record of it lost.
-			for _, fs := range r.FileSystems {
-				found, err := r.AWS.Find(ctx, fs, "sharedfs-"+string(ap.UID))
-				if err != nil {
-					return ctrl.Result{}, err
-				}
-				if found != "" {
-					id = found
-				}
+			found, err := r.AWS.Find(ctx, ap.Status.FileSystemID, "sharedfs-"+string(ap.UID))
+			if err != nil {
+				return ctrl.Result{}, err
 			}
+			id = found
 		}
 	}
 	if id != "" {
