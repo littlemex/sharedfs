@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -176,13 +178,14 @@ func (t *task) report(pod *corev1.Pod) (taskReport, string, bool) {
 	if pod.Status.Reason == "DeadlineExceeded" {
 		return taskReport{Outcome: sharedfsv1alpha1.ReasonPreparerTimedOut, Message: t.stuck(pod)}, "", true
 	}
-	why := pod.Status.Reason + " " + pod.Status.Message
+	var why strings.Builder
+	why.WriteString(pod.Status.Reason + " " + pod.Status.Message)
 	for _, s := range pod.Status.ContainerStatuses {
 		if term := s.State.Terminated; term != nil {
-			why += fmt.Sprintf(" container %s: %s, exit code %d", s.Name, term.Reason, term.ExitCode)
+			fmt.Fprintf(&why, " container %s: %s, exit code %d", s.Name, term.Reason, term.ExitCode)
 		}
 	}
-	return taskReport{Outcome: t.failed, Message: fmt.Sprintf("the %s pod ended without a result:%s", t.what, why)}, "", true
+	return taskReport{Outcome: t.failed, Message: fmt.Sprintf("the %s pod ended without a result:%s", t.what, why.String())}, "", true
 }
 
 // stuck says where a pod that never reported got stuck.
@@ -375,8 +378,6 @@ func boolPtr(v bool) *bool { return &v }
 // none: task pods run the controller's image, built for one platform.
 func withArch(sel map[string]string) map[string]string {
 	out := map[string]string{corev1.LabelOSStable: runtime.GOOS, corev1.LabelArchStable: runtime.GOARCH}
-	for k, v := range sel {
-		out[k] = v
-	}
+	maps.Copy(out, sel)
 	return out
 }

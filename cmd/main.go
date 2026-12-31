@@ -91,7 +91,8 @@ func main() {
 	flag.IntVar(&preparerMaxPods, "preparer-max-pods", 20, "Most preparer pods running at once.")
 	var quotaRequiresRestricted bool
 	flag.BoolVar(&quotaRequiresRestricted, "quota-requires-restricted", true,
-		"On a file system where any share has a quota, refuse read-write claims of every share from namespaces that do not enforce Pod Security restricted; "+
+		"On a file system where any share has a quota, refuse read-write claims of every share "+
+			"from namespaces that do not enforce Pod Security restricted; "+
 			"turn off only where root squash keeps pods from writing as root.")
 	flag.IntVar(&quotaMaxPods, "quota-max-pods", 10, "Most quota pods running at once.")
 	flag.StringVar(&quotaNamespace, "quota-namespace", "",
@@ -223,7 +224,8 @@ func main() {
 	}
 
 	ctx := ctrl.SetupSignalHandler()
-	preparer, err := preparerConfig(ctx, mgr.GetAPIReader(), preparerImage, preparerServiceAccount, preparerNodeSelector, preparerTolerations)
+	preparer, err := preparerConfig(ctx, mgr.GetAPIReader(), preparerImage,
+		preparerServiceAccount, preparerNodeSelector, preparerTolerations)
 	if err != nil {
 		setupLog.Error(err, "Failed to configure the preparer")
 		os.Exit(1)
@@ -235,7 +237,8 @@ func main() {
 	}
 	preparer.MaxPods = preparerMaxPods
 	recorder := mgr.GetEventRecorder("sharedfs")
-	projectIDs := &controller.ProjectIDs{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), Namespace: podNamespace, Base: projectIDBase}
+	projectIDs := &controller.ProjectIDs{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(),
+		Namespace: podNamespace, Base: projectIDBase}
 	if quotaNamespace != "" && !strings.Contains(quotaImage, "@sha256:") {
 		setupLog.Error(nil, "--quota-image must name an image by digest")
 		os.Exit(1)

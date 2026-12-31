@@ -12,6 +12,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
+// attributeDNSName is how the OpenZFS driver spells the server's name.
+const attributeDNSName = "DNSName"
+
+// attributeResourceType tells a file system from a volume.
+const attributeResourceType = "ResourceType"
+
 // Profile describes one CSI driver.
 type Profile struct {
 	// Name is the CSI driver name.
@@ -59,7 +65,7 @@ var profiles = []Profile{
 		// No sub-directories: NodePublishVolume rejects any VolumePath other than the root for
 		// ResourceType filesystem.
 		Name:               "fsx.openzfs.csi.aws.com",
-		RequiredAttributes: []string{"DNSName", "ResourceType"},
+		RequiredAttributes: []string{attributeDNSName, attributeResourceType},
 		OptionalAttributes: []string{"VolumePath"},
 		AccessMode:         corev1.ReadWriteMany,
 	},

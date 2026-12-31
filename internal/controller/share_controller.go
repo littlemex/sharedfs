@@ -99,6 +99,8 @@ func (r *ShareReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 // check runs every safety check in order and returns the first failing reason, or Resolved with
 // any warnings in the message. Transient read errors are returned to be retried.
+//
+//nolint:gocyclo // one refusal after another, in order
 func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.FilesystemShare) (string, string, error) {
 	path, err := sharepath.Parse(share.Spec.Path)
 	if err != nil {
@@ -186,11 +188,12 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 	} else if w != "" {
 		warnings = append(warnings, w)
 	}
-	msg := fmt.Sprintf("%s on %s, path %s", src.VolumeHandle, src.Profile.Name, share.Spec.Path)
+	var msg strings.Builder
+	fmt.Fprintf(&msg, "%s on %s, path %s", src.VolumeHandle, src.Profile.Name, share.Spec.Path)
 	for _, w := range warnings {
-		msg += "; warning: " + w
+		msg.WriteString("; warning: " + w)
 	}
-	return sharedfsv1alpha1.ReasonResolved, msg, nil
+	return sharedfsv1alpha1.ReasonResolved, msg.String(), nil
 }
 
 // records counts the share's directory records.
@@ -223,7 +226,7 @@ func (r *ShareReconciler) quotaWarning(ctx context.Context, share *sharedfsv1alp
 	defer func() { metrics.QuotaUnrestricted.WithLabelValues(share.Name).Set(float64(len(names))) }()
 	for i := range list.Items {
 		ns := &list.Items[i]
-		if ok, _ := grantFor(share, ns, sharedfsv1alpha1.AccessReadWrite); ok && ns.Labels[podSecurityEnforce] != "restricted" {
+		if ok, _ := grantFor(share, ns, sharedfsv1alpha1.AccessReadWrite); ok && ns.Labels[podSecurityEnforce] != podSecurityRestricted {
 			names = append(names, ns.Name)
 		}
 	}
@@ -313,7 +316,7 @@ func (r *ShareReconciler) checkOverlap(ctx context.Context, share *sharedfsv1alp
 		default:
 			continue
 		}
-		if outer.Annotations[sharedfsv1alpha1.AnnotationAllowOverlap] == "true" {
+		if outer.Annotations[sharedfsv1alpha1.AnnotationAllowOverlap] == annotationOn {
 			continue
 		}
 		if !grantsReadWrite(outer) {
