@@ -97,7 +97,7 @@ Then start the controller with `--quota-namespace=sharedfs-quota --quota-image=r
 
 ## S3 Files through access points (experimental)
 
-**Not yet run on real AWS.** A share can name an S3 Files file system and access points that exist, instead of a PersistentVolume:
+The mounts have been tried on a real cluster with volumes like the ones sharedfs renders (docs/DESIGN.md M29 to M34); the controller itself has not yet run against real S3 Files. A share can name an S3 Files file system and access points that exist, instead of a PersistentVolume:
 
 ```yaml
 spec:

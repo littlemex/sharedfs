@@ -43,6 +43,12 @@ On EKS 1.35 with the FSx CSI drivers named below, FSx for Lustre file systems of
 | M26 | With root squash on and only one node exempt, a root process in a tenant pod on another node cannot list a 2770 directory of another owner, change a project ID, chown or write; preparer and quota pods on the exempt node work, and the quota e2e passes with the tenant on the squashed node | probe pod; `test/e2e-eks/quota.sh` with `TENANT_NODE` |
 | M27 | 100 pods on one node, each with its own sharedfs volume, are all Running 35 s after they are created and all read their mount; the node's memory grows by 544 MiB, pods included; transient FailedMount events (11) resolve by themselves; deleting the pods reclaims every volume in 51 s | `test/e2e-eks/density.sh` |
 | M28 | A pod with `CAP_DAC_READ_SEARCH` opens, by handle, a file outside the directory it mounts | probe pod on a directory mount |
+| M29 | S3 Files through access points (EFS CSI driver 4.0.1, EKS 1.37, amd64): a volume with `volumeHandle: s3files:<fs>::<ap>` and no attributes mounts; a second access point on the same root with the `ro` mount option reads what the first wrote and refuses writes | plain PersistentVolumes shaped like the rendered ones |
+| M30 | From such a mount, `..` at the root and symlinks written to point outside stay in the Pod's own file system | pods on two access points |
+| M31 | Volumes with one `volumeHandle` work in two Pods on one node, and as two PersistentVolumes in one Pod; removing one Pod leaves the other's mount working. Across nodes: not yet measured | pods |
+| M32 | The access point's POSIX user decides ownership: root, another UID and `fsGroup` all write as 1000:1000, and root cannot `chown`. `ClientRootAccess` was not granted and was not needed | pods as uid 0, 4242, and 4242 with fsGroup 5555 |
+| M33 | An access point whose root does not exist and has no creation permissions fails to mount (`access denied by server`); one with creation permissions creates the root on first mount | pods |
+| M34 | A Pod without a volume (EKS Auto Mode) cannot reach IMDS and gets 403 from the backing bucket, but can open TCP 2049 on a mount target: the NetworkPolicy and file system policy preconditions are needed. A userspace NFS client was not tried | probe pod |
 
 ## API
 
@@ -65,7 +71,7 @@ Everything but the grants and the quota limits is immutable (CEL), so a share's 
 
 **FilesystemShareDirectory** (cluster-scoped, created by the controller) records one directory of a share: which share (name and UID), which namespace and namespace UID, which expanded path, its project ID for a share with a quota, and, with `provision`, whether it is Prepared and whether its limit holds. Its spec is immutable, except that a project ID can be set once. An admin deletes it to let a recreated namespace take the directory.
 
-**Backends** (`internal/backend`) are what differs between kinds of source: the attributes read, how a file system is identified, its capabilities and its CSI volume source. A `mounted` source (the FSx drivers) comes from a PersistentVolume and mounts from `volumeAttributes`, with a handle that only identifies the volume. An access-point source comes from `spec.source`; its driver mounts from `volumeHandle` (`s3files:<file system>::<access point>`, aws-efs-csi-driver `pkg/driver/node.go`), so volumes of one share and access have the same handle. Whether that is safe for two such volumes in one Pod or on one node is not yet tested.
+**Backends** (`internal/backend`) are what differs between kinds of source: the attributes read, how a file system is identified, its capabilities and its CSI volume source. A `mounted` source (the FSx drivers) comes from a PersistentVolume and mounts from `volumeAttributes`, with a handle that only identifies the volume. An access-point source comes from `spec.source`; its driver mounts from `volumeHandle` (`s3files:<file system>::<access point>`, aws-efs-csi-driver `pkg/driver/node.go`), so volumes of one share and access have the same handle. Two such volumes work on one node and in one Pod (M31); across nodes is not yet measured.
 
 The path rules are implemented twice, in CEL for admission and in Go (`internal/sharepath`) for the controller and the preparer. One list of examples (`ValidExamples` and `InvalidExamples` in `internal/sharepath/examples.go`) is run against both.
 
