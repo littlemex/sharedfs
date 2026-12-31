@@ -37,8 +37,9 @@ import (
 	"github.com/littlemex/sharedfs/internal/backend"
 )
 
-// fakeAWS holds access points. A repeated token is not taken to give the same one back: that is not yet seen on
-// S3 Files, so finding one that was made and not recorded must not rest on it.
+// fakeAWS holds access points, as S3 Files was seen to behave (docs/release-gates.md): a token that made an access
+// point which still exists is refused, not answered with that access point, and the list carries the Name tag as the
+// name. `unlisted` is how many times the list does not show one yet.
 type fakeAWS struct {
 	mu      sync.Mutex
 	points  map[string]accesspoint.Info
@@ -46,6 +47,8 @@ type fakeAWS struct {
 	asked   []accesspoint.Request
 	deleted []string
 	fail    error
+
+	unlisted int
 }
 
 func newFakeAWS() *fakeAWS {
@@ -56,6 +59,11 @@ func (f *fakeAWS) Create(_ context.Context, r accesspoint.Request) (string, erro
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, r)
+	if id, ok := f.tokens[r.Token]; ok {
+		if _, there := f.points[id]; there {
+			return "", errors.New("ConflictException: an access point already exists with this clientToken: " + id)
+		}
+	}
 	id := hexID("fsap-")
 	f.tokens[r.Token] = id
 	f.points[id] = accesspoint.Info{ID: id, FileSystemID: r.FileSystemID, Root: r.Root, User: r.User, Available: true}
@@ -78,6 +86,10 @@ func (f *fakeAWS) Describe(_ context.Context, id string) (accesspoint.Info, erro
 func (f *fakeAWS) Find(_ context.Context, fileSystemID, name string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.unlisted > 0 {
+		f.unlisted--
+		return "", nil
+	}
 	for token, id := range f.tokens {
 		if info, ok := f.points[id]; ok && "sharedfs-"+token == name && info.FileSystemID == fileSystemID {
 			return id, nil
@@ -153,6 +165,50 @@ var _ = Describe("The access-point controller", func() {
 		var dir sharedfsv1alpha1.FilesystemShareDirectory
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: DirectoryName(s.UID, ns.Name)}, &dir)).To(Succeed())
 		Expect(dir.Spec.NamespaceUID).To(Equal(ns.UID))
+	})
+
+	It("finds the one it made and did not record, and makes no second one", func() {
+		for _, unlisted := range []int{0, 1} {
+			ns := namespace("a")
+			create(ns)
+			s := managed("teams/{namespace}")
+			create(s)
+			readyShare(s)
+			pvc := claim(ns.Name, s.Name+"-rw")
+			create(pvc)
+			Eventually(func() int { return len(requests(s)) }, timeout, interval).Should(Equal(1))
+			name := requests(s)[0].Name
+			serve(name)
+			before := len(aws.points)
+
+			// The record of what was made is lost, as a restart between the call and the write would lose it.
+			ap := requests(s)[0]
+			lost := ap.DeepCopy()
+			lost.Status.AccessPointID, lost.Status.Created = "", false
+			Expect(k8sClient.Status().Patch(ctx, lost, client.MergeFrom(&ap))).To(Succeed())
+			aws.unlisted = unlisted
+			// While the list does not show it, the token is refused: an error and a retry, not a second one.
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+			Expect(err != nil).To(Equal(unlisted > 0))
+			serve(name)
+			Expect(aws.points).To(HaveLen(before))
+			Expect(requests(s)[0].Status.AccessPointID).To(Equal(ap.Status.AccessPointID))
+			Expect(requests(s)[0].Status.Created).To(BeTrue())
+		}
+	})
+
+	It("tags everything it asks for with the share, which the narrowed rights require", func() {
+		ns := namespace("a")
+		create(ns)
+		s := managed("teams/{namespace}")
+		create(s)
+		readyShare(s)
+		create(claim(ns.Name, s.Name+"-rw"))
+		Eventually(func() int { return len(requests(s)) }, timeout, interval).Should(Equal(1))
+		serve(requests(s)[0].Name)
+		Expect(aws.asked).To(HaveLen(1))
+		Expect(aws.asked[0].Tags).To(HaveKeyWithValue("sharedfs.io/share-uid", string(s.UID)))
+		Expect(aws.asked[0].Name).To(HavePrefix("sharedfs-"))
 	})
 
 	It("does not follow a request that says more than the share", func() {
