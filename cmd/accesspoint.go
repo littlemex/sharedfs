@@ -36,7 +36,7 @@ func accessPointController(args []string) int {
 	}
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 	var allowed []string
-	for _, id := range strings.Split(fileSystems, ",") {
+	for id := range strings.SplitSeq(fileSystems, ",") {
 		if id = strings.TrimSpace(id); id != "" {
 			allowed = append(allowed, id)
 		}
