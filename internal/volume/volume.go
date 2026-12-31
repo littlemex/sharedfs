@@ -3,7 +3,6 @@
 package volume
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -13,7 +12,6 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
-	"github.com/littlemex/sharedfs/internal/sharepath"
 )
 
 const (
@@ -98,18 +96,14 @@ func MountOptions(src *Source, access sharedfsv1alpha1.Access) []string {
 
 // Attributes are the source's volume attributes pointing at an expanded path.
 func Attributes(src *Source, expanded string) map[string]string {
-	attrs := maps.Clone(src.VolumeAttributes)
-	if expanded != sharepath.Root && src.Profile.SubPath != nil {
-		attrs[src.Profile.SubPath.Attribute] = sharepath.Join(src.subPathBase(), expanded)
-	}
-	return attrs
+	return src.Backend.VolumeSource(src.VolumeAttributes, "", expanded).VolumeAttributes
 }
 
 // AccessModes lists the driver's mode first: kubelet passes the first one to the driver, and the
 // FSx drivers accept multi-node-multi-writer only. The claim's own modes follow so the PV
 // controller, which requires the PV to include every requested mode, binds them.
 func AccessModes(src *Source, requested []corev1.PersistentVolumeAccessMode) []corev1.PersistentVolumeAccessMode {
-	modes := []corev1.PersistentVolumeAccessMode{src.Profile.AccessMode}
+	modes := []corev1.PersistentVolumeAccessMode{src.Backend.AccessMode()}
 	for _, m := range requested {
 		if !slices.Contains(modes, m) {
 			modes = append(modes, m)
@@ -162,11 +156,9 @@ func PV(c Claim) *corev1.PersistentVolume {
 				Kind: "PersistentVolumeClaim", APIVersion: "v1",
 				Namespace: pvc.Namespace, Name: pvc.Name, UID: pvc.UID,
 			},
-			PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{
-				Driver:           c.Source.Profile.Name,
-				VolumeHandle:     handlePrefix + string(pvc.UID),
-				VolumeAttributes: Attributes(c.Source, c.ExpandedPath),
-			}},
+			PersistentVolumeSource: corev1.PersistentVolumeSource{
+				CSI: c.Source.Backend.VolumeSource(c.Source.VolumeAttributes, handlePrefix+string(pvc.UID), c.ExpandedPath),
+			},
 		},
 	}
 }
@@ -186,7 +178,7 @@ func InternalPV(name string, dir *sharedfsv1alpha1.FilesystemShareDirectory, src
 		},
 		Spec: corev1.PersistentVolumeSpec{
 			Capacity:                      corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
-			AccessModes:                   []corev1.PersistentVolumeAccessMode{src.Profile.AccessMode},
+			AccessModes:                   []corev1.PersistentVolumeAccessMode{src.Backend.AccessMode()},
 			PersistentVolumeReclaimPolicy: corev1.PersistentVolumeReclaimRetain,
 			StorageClassName:              "",
 			VolumeMode:                    ptrTo(corev1.PersistentVolumeFilesystem),
@@ -196,11 +188,9 @@ func InternalPV(name string, dir *sharedfsv1alpha1.FilesystemShareDirectory, src
 				Kind: "PersistentVolumeClaim", APIVersion: "v1",
 				Namespace: claim.Namespace, Name: claim.Name, UID: claim.UID,
 			},
-			PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{
-				Driver:           src.Profile.Name,
-				VolumeHandle:     handlePrefix + name,
-				VolumeAttributes: Attributes(src, path),
-			}},
+			PersistentVolumeSource: corev1.PersistentVolumeSource{
+				CSI: src.Backend.VolumeSource(src.VolumeAttributes, handlePrefix+name, path),
+			},
 		},
 	}
 }

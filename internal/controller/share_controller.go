@@ -26,7 +26,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	sharedfsv1alpha1 "github.com/littlemex/sharedfs/api/v1alpha1"
-	"github.com/littlemex/sharedfs/internal/driver"
 	"github.com/littlemex/sharedfs/internal/metrics"
 	"github.com/littlemex/sharedfs/internal/sharepath"
 	"github.com/littlemex/sharedfs/internal/volume"
@@ -132,10 +131,7 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 	if prev := share.Status.Resolved; prev != nil && (share.Status.Volumes > 0 || records > 0) {
 		// Volumes made from the old source keep mounting it; new ones would mount another file
 		// system under the same share and directory records.
-		old := &volume.Source{VolumeAttributes: prev.VolumeAttributes}
-		if p, ok := driver.Lookup(prev.Driver); ok {
-			old.Profile = p
-		}
+		old, _ := volume.Recorded(prev)
 		ofs, obase := old.Identity()
 		nfs, nbase := src.Identity()
 		if ofs != nfs || obase != nbase {
@@ -144,9 +140,9 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 		}
 	}
 	share.Status.Resolved = src.Status()
-	if !path.IsRoot() && src.Profile.SubPath == nil {
+	if !path.IsRoot() && !src.Backend.Capabilities().SubDirectories {
 		return sharedfsv1alpha1.ReasonSubPathUnsupported,
-			fmt.Sprintf("driver %s cannot mount a directory below the root; use path \"/\"", src.Profile.Name), nil
+			fmt.Sprintf("driver %s cannot mount a directory below the root; use path \"/\"", src.Backend.Driver()), nil
 	}
 	if !src.Reserved {
 		return sharedfsv1alpha1.ReasonSourceUnreserved, fmt.Sprintf(
@@ -163,7 +159,7 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 			return "", "", err
 		}
 	}
-	if reason, msg, err := r.checkDriver(ctx, src.Profile.Name); err != nil || reason != "" {
+	if reason, msg, err := r.checkDriver(ctx, src.Backend.Driver()); err != nil || reason != "" {
 		return reason, msg, err
 	}
 	var warnings []string
@@ -189,7 +185,7 @@ func (r *ShareReconciler) check(ctx context.Context, share *sharedfsv1alpha1.Fil
 		warnings = append(warnings, w)
 	}
 	var msg strings.Builder
-	fmt.Fprintf(&msg, "%s on %s, path %s", src.VolumeHandle, src.Profile.Name, share.Spec.Path)
+	fmt.Fprintf(&msg, "%s on %s, path %s", src.VolumeHandle, src.Backend.Driver(), share.Spec.Path)
 	for _, w := range warnings {
 		msg.WriteString("; warning: " + w)
 	}
@@ -347,8 +343,8 @@ func (r *ShareReconciler) sourceOf(ctx context.Context, share *sharedfsv1alpha1.
 	}
 	// The source is gone or changed, but volumes made from it may remain: compare what they mount.
 	if res := share.Status.Resolved; res != nil && share.Status.Volumes > 0 {
-		if p, ok := driver.Lookup(res.Driver); ok {
-			return &volume.Source{Profile: p, VolumeAttributes: res.VolumeAttributes}, nil
+		if src, ok := volume.Recorded(res); ok {
+			return src, nil
 		}
 	}
 	return nil, nil
